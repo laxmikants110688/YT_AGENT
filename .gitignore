@@ -1,0 +1,16 @@
+.env
+.venv/
+token.json
+client_secrets.json
+output/
+assets/*.ttf
+assets/caption_*.png
+__pycache__/
+*.pyc
+.env.*
+!.env.example
+*.sqlite3
+tmp*/
+tests/.packaging-tests-*/
+node_modules/
+web-client/dist/

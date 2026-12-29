@@ -1,0 +1,135 @@
+{
+  "contract_version": "1.0",
+  "services": {
+    "packaging_advisor": {
+      "module": "packaging_advisor",
+      "operation": "build_packaging_advice(analytics_summary, video_title?, game?, max_pinned_comments?, max_time_suggestions?)",
+      "input": {
+        "analytics_summary": {
+          "structure_summary": [
+            {
+              "structure": "open-loop",
+              "clips": 12,
+              "sources": 8,
+              "median_retention": 67.4
+            }
+          ],
+          "game_summary": [
+            {
+              "game": "Example Game",
+              "clips": 10,
+              "sources": 6,
+              "median_retention": 64.2
+            }
+          ],
+          "publishing_summary": [
+            {
+              "day_of_week": "Friday",
+              "hour_utc": 18,
+              "clips": 8,
+              "sources": 5,
+              "median_retention": 70.1,
+              "median_views": 3400
+            }
+          ]
+        },
+        "video_title": "An optional video title",
+        "game": "An optional game label"
+      },
+      "output": {
+        "contract_version": "1.0",
+        "method": "deterministic-template-ranking",
+        "pinned_comment_drafts": [
+          {
+            "id": "title-question",
+            "text": "What surprised you most about “Example”?",
+            "kind": "discussion",
+            "basis": "Uses the supplied video title and no performance claim."
+          }
+        ],
+        "best_time_suggestions": [
+          {
+            "rank": 1,
+            "day_of_week": "Friday",
+            "hour_utc": 18,
+            "label": "Friday 18:00 UTC",
+            "basis": "Descriptive cohort evidence."
+          }
+        ],
+        "evidence": {
+          "eligible_structure_cohorts": 1,
+          "eligible_game_cohorts": 1,
+          "eligible_publishing_cohorts": 1
+        },
+        "caveats": [
+          "Historical performance is observational and not causal."
+        ]
+      }
+    },
+    "packaging_experiments": {
+      "module": "packaging_experiments",
+      "class": "PackagingExperimentStore(database)",
+      "operations": {
+        "create_experiment": {
+          "input": {
+            "experiment_id": "optional-client-supplied-id",
+            "name": "Title hook test",
+            "video_id": "local-or-YouTube-identifier",
+            "hypothesis": "A question hook improves click-through",
+            "created_at": "2026-12-19T14:00:00+00:00",
+            "variants": [
+              {
+                "variant_id": "A",
+                "label": "control",
+                "title": "Control title",
+                "thumbnail_ref": "file-or-object-reference.jpg"
+              },
+              {
+                "variant_id": "B",
+                "label": "question",
+                "title": "Can you win this?",
+                "thumbnail_ref": "file-or-object-reference-2.jpg"
+              }
+            ]
+          },
+          "output": "The experiment object with contract_version, metadata, and variants."
+        },
+        "append_metric_snapshot": {
+          "input": {
+            "experiment_id": "exp-1",
+            "variant_id": "A",
+            "captured_at": "2026-12-20T00:00:00+00:00",
+            "source": "youtube-analytics",
+            "metrics": {
+              "impressions": 10000,
+              "views": 900,
+              "likes": 80,
+              "comments": 10,
+              "shares": 20,
+              "watch_time_seconds": 42000,
+              "average_view_duration_seconds": 46.7,
+              "average_view_percentage": 78.2
+            }
+          },
+          "output": "A snapshot object with snapshot_id and the canonical submitted values."
+        },
+        "list_metric_snapshots": {
+          "input": {
+            "experiment_id": "exp-1",
+            "variant_id": "optional"
+          },
+          "output": "Append-only snapshots ordered by captured_at and snapshot_id."
+        }
+      }
+    }
+  },
+  "migration_requirements": [
+    "Run packaging_experiments.ensure_schema(connection) or instantiate PackagingExperimentStore; migrations only CREATE new packaging_* tables, indexes, and immutable-snapshot triggers.",
+    "Enable PRAGMA foreign_keys for every SQLite connection. Existing connections must commit the schema and reconnect if their SQLite foreign-key setting was disabled.",
+    "No existing dashboard table is altered or populated by these services.",
+    "The migration is backward-compatible with an empty database and an existing dashboard.sqlite3 database.",
+    "Metric snapshots are intentionally append-only: correction is represented by a later snapshot, never UPDATE or DELETE. Existing databases need the no_update/no_delete triggers installed.",
+    "Store attachment thumbnails by opaque reference (local/managed object reference); this migration does not store thumbnail binary data.",
+    "A future schema version must be additive and maintain the current v1 JSON contract or perform an explicit versioned conversion."
+  ]
+}

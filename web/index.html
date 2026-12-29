@@ -1,0 +1,177 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="shorts-token" content="__CSRF_TOKEN__">
+  <title>Shorts Studio</title>
+  <link rel="stylesheet" href="/style.css">
+  <script src="/app.js" defer></script>
+</head>
+<body>
+  <a class="skip-link" href="#create">Skip to create</a>
+  <header class="site-header">
+    <div class="header-inner">
+      <a class="brand" href="#top" aria-label="Shorts Studio home"><span class="brand-mark" aria-hidden="true">S</span><span>Shorts Studio<small>CREATOR WORKSPACE</small></span></a>
+      <nav aria-label="Studio sections">
+        <a href="#discover">Discover</a><a href="#create">Create</a><a href="#queue">Queue</a><a href="#montage">Montage</a><a href="#library">Library</a>
+      </nav>
+      <span class="badge"><span aria-hidden="true" class="status-dot"></span>Local workspace</span>
+    </div>
+  </header>
+  <main id="top">
+    <div id="notice" role="status" aria-live="polite"></div>
+    <div class="workspace-intro">
+      <div><p class="eyebrow">YOUR CREATIVE WORKSPACE</p><h1>Make moments worth sharing.</h1><p>Turn gameplay into Shorts, review the results, and publish when you’re ready.</p></div>
+      <div class="overview" aria-label="Workspace overview">
+        <a href="#queue"><strong id="active-count">—</strong><span>Active (recent)</span></a>
+        <a href="#queue"><strong id="review-count">—</strong><span>Review (recent)</span></a>
+        <a href="#library"><strong id="video-count">—</strong><span>Library videos</span></a>
+      </div>
+    </div>
+    <section class="panel" id="discover" aria-labelledby="discover-heading">
+      <div class="section-head"><div><p class="eyebrow">DISCOVER / XBOX US</p><h2 id="discover-heading">Find your next game</h2><p class="section-description">Explore the US Xbox most-played chart alongside recent reporting.</p></div></div>
+      <p class="hint">A scan requests the public Xbox chart and searches Google News for chart game titles. Cached channel analytics stay local. Ranking is exploratory, not a prediction of channel growth; news coverage is not player demand.</p>
+      <button type="button" class="secondary" id="discover-games">Scan Xbox trends</button>
+      <div id="game-recommendations" aria-live="polite"></div>
+    </section>
+    <section class="panel" id="create" aria-labelledby="create-heading">
+      <div class="section-head"><div><p class="eyebrow">01 / CREATE</p><h2 id="create-heading">Create new Shorts</h2><p class="section-description">Choose your source and video types. Your preferences apply to new jobs.</p></div></div>
+      <form id="settings-form">
+        <div class="grid grid-two">
+          <label>Gameplay source <span>Local path or video URL</span><input id="source" placeholder="C:\Videos\gameplay.mp4"></label>
+          <label>Game name <span>Required for explainers; helps group future highlight analytics</span><input id="game" placeholder="Gears of War"></label>
+        </div>
+        <fieldset><legend>What would you like to create?</legend>
+          <div class="choices">
+            <label><input type="checkbox" name="format" value="highlights"><span><strong>Gameplay highlights</strong><small>Find moments in your source</small></span></label>
+            <label><input type="checkbox" name="format" value="did-you-know"><span><strong>Did you know?</strong><small>Quick researched facts</small></span></label>
+            <label><input type="checkbox" name="format" value="top-5"><span><strong>Top 5</strong><small>A narrated countdown</small></span></label>
+            <label><input type="checkbox" name="format" value="latest-news"><span><strong>Latest news</strong><small>Recent gaming stories</small></span></label>
+            <label><input type="checkbox" name="format" value="lore"><span><strong>Lore &amp; hidden details</strong><small>Explore the game’s world</small></span></label>
+          </div>
+        </fieldset>
+        <div class="subsection-title"><h3>Generation settings</h3><span>For newly queued jobs</span></div>
+        <div class="grid grid-two">
+          <label>AI provider
+            <select id="selector"><option value="ollama">Ollama (local)</option><option value="copilot">GitHub Copilot</option><option value="antigravity">Google Antigravity</option><option value="gemini">Google Gemini</option><option value="openai">OpenAI</option></select>
+          </label>
+          <label>Narration
+            <select id="tts_provider"><option value="kokoro">Kokoro (local)</option><option value="elevenlabs">ElevenLabs (cloud)</option></select>
+          </label>
+          <label>Maximum highlight clips <input id="max_clips" type="number" min="1" max="8" value="3"></label>
+          <label>Highlight duration <span>Seconds; default approximately 58</span><input id="clip_duration" type="number" min="15" max="180" step="1" value="58"></label>
+        </div>
+        <div class="quick-setup">
+          <div><strong>Working with quiet gameplay?</strong><p>Try 25-second clips with motion discovery and review enabled. Other settings stay unchanged.</p></div>
+          <button type="button" class="secondary" id="quiet-setup">Apply quiet gameplay setup</button>
+        </div>
+        <div class="checks featured-checks">
+          <label><input id="review_highlights" type="checkbox"> Review and approve highlight selections before rendering</label>
+          <label><input id="motion_discovery" type="checkbox"> Propose motion-change windows locally (experimental; may add processing time)</label>
+          <label><input id="captions" type="checkbox"> Add spoken-word captions to highlights</label>
+        </div>
+        <details class="disclosure" id="advanced-options">
+          <summary><span>Advanced options <small>Story, vision, B-roll and learning</small></span></summary>
+          <div class="disclosure-body">
+          <div class="grid grid-two">
+          <label>Story structure <span>Guidance for highlights and explainers</span>
+            <select id="story_structure">
+              <option value="automatic">Automatic (existing behavior)</option>
+              <option value="open-loop">Open loop &amp; payoff</option>
+              <option value="seamless-loop">Seamless replay loop</option>
+              <option value="setup-conflict-resolution">Setup, conflict &amp; resolution</option>
+              <option value="result-first">Result first</option>
+              <option value="countdown">Countdown</option>
+              <option value="myth-evidence-verdict">Myth, evidence &amp; verdict</option>
+              <option value="before-after">Before &amp; after</option>
+            </select>
+          </label>
+          <label>Concurrent jobs <input id="concurrency" type="number" min="1" max="8" value="2"></label>
+          <label>Highlight visual analysis <span>Three sampled frames per candidate by default</span>
+            <select id="visual_analysis"><option value="off">Off</option><option value="ollama">Ollama vision (local)</option><option value="openai">OpenAI vision (cloud)</option></select>
+          </label>
+          <label>Visual candidates per region <span>Fewer is faster; other candidates are not visually sampled</span>
+            <input id="visual_candidate_limit" type="number" min="1" max="8" step="1" value="2">
+          </label>
+          </div>
+        <p class="hint">Story structures guide the AI, not guaranteed edits. Vision samples still frames and can miss events. In review, an optional result-first alternate rearranges footage at your chosen split; seamless replay is not verified.</p>
+        <fieldset><legend>B-roll for explainers</legend>
+          <p>Choose existing videos below. If none are selected and highlights are enabled, explainers wait for those highlights.</p>
+          <div id="broll" class="broll-list"><span>Loading videos...</span></div>
+        </fieldset>
+        <div class="checks">
+          <label><input id="full_video_scan" type="checkbox"> Scan the full video with local Ollama vision (experimental; about 1 frame per second, up to 72 minutes; very slow). Requires review before rendering. Cloud text selectors may receive the observations.</label>
+          <label><input id="auto_story_plan" type="checkbox"> Suggest result-first story edits with local Ollama vision (experimental; requires review and at least two maximum clips)</label>
+          <label><input id="sequence_analysis" type="checkbox"> Analyze nine sampled frames per visual candidate for possible moment types (experimental; requires visual analysis)</label>
+          <label><input id="semantic_discovery" type="checkbox"> Discover moments across the transcript with the selected AI (slower; cloud selectors receive the full transcript)</label>
+          <label><input id="use_feedback_examples" type="checkbox"> Show the selector my past Keep/Reject clips as examples</label>
+          <label><input id="use_taste_model" type="checkbox"> Give the selector scores from my local taste model <span id="taste-status" class="hint"></span></label>
+          <label><input id="use_analytics_model" type="checkbox"> Use validated experimental YouTube Analytics scores for highlights <span id="analytics-status" class="hint"></span></label>
+        </div>
+        <div class="analytics-control">
+          <strong>Experimental YouTube Analytics learning</strong>
+          <p class="hint">Reads eligible upload analytics now and every 24 hours while Studio is open. Enabling also opts future highlights into validated advisory scores; cloud selectors receive those scores. Requires YouTube Analytics authorization.</p>
+          <button type="button" id="analytics-toggle" class="secondary" disabled>Loading analytics status...</button>
+          <span id="analytics-learning-status" class="hint" role="status" aria-live="polite"></span>
+          <div id="structure-insights" class="hint"></div>
+          <details><summary>Analytics collection log</summary><pre id="analytics-log">No collection log yet.</pre></details>
+        </div>
+        </div>
+        </details>
+        <fieldset class="permissions"><legend>Permissions &amp; privacy</legend>
+          <p>Only enable the permissions needed for your chosen providers and video types.</p>
+          <div class="checks">
+            <label><input id="narration_consent" type="checkbox"> Allow automatic narration and rendering for explainer jobs</label>
+            <label><input id="cloud_consent" type="checkbox"> I authorize selected cloud providers to receive text context and understand charges may apply</label>
+            <label><input id="cloud_frame_consent" type="checkbox"> I authorize sending sampled gameplay frames to OpenAI for visual analysis; charges may apply</label>
+          </div>
+          <p class="hint">Cloud AI may receive transcripts, trends, analytics or research; ElevenLabs receives narration. Raw video stays local.</p>
+        </fieldset>
+        <div class="actions"><button type="submit" class="secondary">Save preferences</button><button type="button" id="generate" class="primary">Save &amp; generate</button></div>
+      </form>
+    </section>
+    <section class="panel" id="queue" aria-labelledby="queue-heading">
+      <div class="section-head"><div><p class="eyebrow">02 / MONITOR</p><h2 id="queue-heading">Generation queue</h2><p class="section-description">Track progress, review candidates, and manage jobs.</p></div></div>
+      <p class="hint">Local hardware limits throughput. Same-game explainers run sequentially to prevent duplicates.</p>
+      <div id="jobs" class="job-list"></div>
+    </section>
+    <section class="panel" id="montage" aria-labelledby="montage-heading">
+      <div class="section-head"><div><p class="eyebrow">03 / EDIT</p><h2 id="montage-heading">Cinematic montage</h2><p class="section-description">Combine existing clips into a vertical Short. Originals stay untouched.</p></div></div>
+      <p class="hint">Select 2–8 clips, arrange their order and review it before rendering. When trimming is needed, the beginning of each clip is kept; existing text and audio remain.</p>
+      <div id="montage-library" class="broll-list"><span>Loading videos...</span></div>
+      <h3 class="montage-heading">Clip order</h3>
+      <div id="montage-order" class="montage-order"></div>
+      <div class="grid montage-settings">
+        <label>Maximum duration <span>Seconds; the result may be shorter</span><input id="montage-duration" type="number" min="15" max="180" step="1" value="180"></label>
+        <label>Optional opening title <span>Shown for the first 3 seconds</span><input id="montage-title" maxlength="60" placeholder="Cinematic montage"></label>
+        <label>Optional local music file <span>Absolute path; use music you have rights to</span><input id="montage-music" placeholder="C:\Music\licensed-track.mp3"></label>
+      </div>
+      <p class="hint">Music loops if needed and is mixed quietly with clip audio. Transitions may align to detected music onsets, not guaranteed beats. AI ordering uses only clip titles, not footage; the saved AI provider receives those titles and cloud charges may apply.</p>
+      <div class="actions">
+        <button type="button" id="montage-suggest" class="secondary">Suggest order with saved AI provider</button>
+        <button type="button" id="montage-create" class="primary">Queue cinematic montage</button>
+      </div>
+    </section>
+    <section class="panel" id="library" aria-labelledby="library-heading">
+      <div class="section-head"><div><p class="eyebrow">04 / PUBLISH</p><h2 id="library-heading">Video library</h2><p class="section-description">Review your results before sharing.</p></div>
+        <a class="button secondary" href="/api/feedback/export" download="shorts-feedback.jsonl">Export feedback</a></div>
+      <p class="hint">Keep/reject labels are saved locally for future training; they do not train a model. Review footage and verify all claims before publishing.</p>
+      <div id="videos" class="video-grid"></div>
+    </section>
+  </main>
+  <dialog id="upload-dialog">
+    <form id="upload-form">
+      <h2>Upload selected video</h2>
+      <p>Authorize once from the project folder with <code>.\.venv\Scripts\python.exe shorts_agent.py --auth-only</code>. Upload starts only when you confirm here.</p>
+      <input id="upload-video" type="hidden">
+      <label>Title <input id="upload-title" maxlength="100" required></label>
+      <label>Description <textarea id="upload-description" maxlength="5000" rows="4">#shorts</textarea></label>
+      <label>Visibility <select id="upload-privacy"><option value="private">Private</option><option value="unlisted">Unlisted</option><option value="public">Public</option></select></label>
+      <label class="inline-check"><input id="upload-kids" type="checkbox"> This video is made for kids</label>
+      <p class="hint">The web upload uses your chosen visibility, not the CLI cadence guardrail. YouTube may enforce private visibility.</p>
+      <div class="actions"><button type="button" id="cancel-upload" class="secondary">Cancel</button><button type="submit" class="primary">Upload to YouTube</button></div>
+    </form>
+  </dialog>
+</body>
+</html>

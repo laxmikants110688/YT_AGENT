@@ -1,0 +1,15 @@
+faster-whisper>=1.1.0
+av<16
+Pillow>=11.0.0
+yt-dlp[default,curl-cffi]>=2026.1.1
+pydantic>=2.7.0
+kokoro>=0.9.4,<1
+requests>=2.31.0
+python-dotenv>=1.0.1
+numpy>=1.26.0
+google-api-python-client>=2.140.0
+google-genai>=3.6.1
+openai>=1.66.0
+github-copilot-sdk>=1.0.35,<2
+google-auth-oauthlib>=1.2.1
+google-auth-httplib2>=0.2.0
