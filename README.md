@@ -66,11 +66,13 @@ The upgraded Studio includes:
 * manual clipping from a local MP4/M4V or supported video URL such as Twitch, with exact non-overlapping in/out points, start/end preview, optional local transcription/captions, and no AI selection or cloud model calls;
 * gaming-only viral outlier research with explicit public-data caveats and quota limits;
 * React create, review, timeline trim, queue, montage, library, and system panels;
-* native Windows source-file selection, provider/hardware status, and disposable-cache cleanup;
+* native Windows source-file selection, provider/hardware status, and previewed storage cleanup;
 * vertical 9:16, widescreen 16:9, and square cinematic export profiles;
 * kinetic ASS captions, `-14 LUFS` mastering, automatic B-roll ducking, full upload metadata, playlists, thumbnails, and scheduled publishing;
 * pre-publish viral scorecards and plain-English analytics coach summaries.
 * one bounded automatic generation retry with conservative local settings. A failed job can restart once with Ollama, fewer/shorter clips, no cloud or visual experiments, captions enabled, review enabled, and concurrency 1. Cancelled jobs, creator-review states, no-selection results, interrupted-worker states, and uploads are not automatically retried.
+
+**Storage → Clean up old files** removes files older than a chosen number of days: Studio downloads, command-line downloads, the analysis cache, uploaded clips, or clips never uploaded. Clip categories are off by default. **Preview cleanup** lists what would be removed; nothing is deleted until you confirm, and deletion skips the Recycle Bin. It waits for queued, running and interrupted jobs, and keeps the saved source and B-roll, sources of jobs awaiting review, and clips with an unfinished upload. Clip metadata remains for analytics and explainer duplicate checks. Source files outside `output\` are never touched. Do not clean downloads while a command-line run is using them.
 
 The **Creator Tools** section also provides:
 

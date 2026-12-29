@@ -1118,7 +1118,8 @@ def load_generated_game_explainers() -> list[dict]:
     manifest_paths = sorted(manifest_paths, key=lambda path: path.stat().st_mtime)
     for manifest_path in manifest_paths:
         video_name = manifest_path.name[:-len(".sources.json")] + ".mp4"
-        if not (manifest_path.parent / video_name).is_file():
+        video = manifest_path.parent / video_name
+        if not video.is_file() and not video.with_suffix(".cleaned").is_file():
             continue
         try:
             manifest = json.loads(manifest_path.read_text(encoding="utf-8"))

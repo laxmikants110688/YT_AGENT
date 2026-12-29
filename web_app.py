@@ -32,6 +32,7 @@ STATIC_DIR = ROOT / "web"
 REACT_DIST_DIR = ROOT / "web-client" / "dist"
 FORMATS = ("highlights", "did-you-know", "top-5", "latest-news", "lore")
 SELECTORS = ("ollama", "gemini", "openai", "copilot", "antigravity")
+CLEANUP_TARGETS = ("source_cache", "downloads", "analysis_cache", "uploaded_clips", "unuploaded_clips")
 DEFAULTS = {
     "source": "", "game": "", "formats": ["highlights"], "b_roll": [],
     "selector": "ollama", "tts_provider": "kokoro", "max_clips": 3, "clip_duration": 58,
@@ -54,7 +55,13 @@ def video_id(path):
     return base64.urlsafe_b64encode(relative.encode("utf-8")).decode("ascii").rstrip("=")
 
 
-def video_path(identifier):
+def file_timestamp(stat):
+    # Downloads can carry the server's old modification time, so also honour creation time.
+    return max(stat.st_mtime, stat.st_ctime)
+
+
+def video_path(identifier, allow_cleaned=False):
+    """Resolves a library video; allow_cleaned also accepts one whose media cleanup removed."""
     try:
         relative = base64.b64decode(
             identifier + "=" * (-len(identifier) % 4), altchars=b"-_", validate=True
@@ -67,7 +74,8 @@ def video_path(identifier):
                 and "shorts_ready" in path.relative_to(JOBS_DIR.resolve()).parts[1:-1]
             )
         )
-        if not allowed or path.suffix.lower() != ".mp4" or ".partial." in path.name.lower() or not path.is_file():
+        present = path.is_file() or (allow_cleaned and path.with_suffix(".cleaned").is_file())
+        if not allowed or path.suffix.lower() != ".mp4" or ".partial." in path.name.lower() or not present:
             raise ValueError("Video is not available in the library.")
         return path
     except (ValueError, UnicodeDecodeError, OSError) as exc:
@@ -1013,38 +1021,127 @@ class Dashboard:
             "storage_bytes": storage,
         }
 
-    def purge_disposable_storage(self, data):
+    def _files_in_use(self):
+        """Source videos and library clips that saved settings or pending reviews still need."""
+        settings = self.settings()
+        used = set()
+        if settings.get("source"):
+            used.add(Path(settings["source"]).resolve())
+        for identifier in settings.get("b_roll", []):
+            try:
+                used.add(video_path(identifier))
+            except ValueError:
+                pass
+        for row in self.db.execute("SELECT id FROM jobs WHERE state='awaiting_review'").fetchall():
+            try:
+                review = JOBS_DIR / row["id"] / "highlight_review.json"
+                used.add(Path(json.loads(review.read_text(encoding="utf-8"))["source"]).resolve())
+            except (OSError, KeyError, TypeError, ValueError) as exc:
+                raise RuntimeError(
+                    "A job awaiting review has an unreadable review file; cancel it before cleaning up."
+                ) from exc
+        return used
+
+    def cleanup_storage(self, data):
+        """Previews or permanently deletes stale downloads, caches, and rendered clips."""
         if not isinstance(data, dict):
             raise ValueError("Storage cleanup settings must be an object.")
         age_days = data.get("older_than_days", 14)
         if type(age_days) is not int or not 1 <= age_days <= 3650:
             raise ValueError("older_than_days must be from 1 to 3650.")
-        requested = data.get("targets", ["source_cache", "downloads", "analysis_cache"])
-        allowed = {"source_cache", "downloads", "analysis_cache"}
+        dry_run = data.get("dry_run", True)
+        if type(dry_run) is not bool:
+            raise ValueError("dry_run must be true or false.")
+        requested = data.get("targets")
         if (
             not isinstance(requested, list)
             or not requested
-            or any(item not in allowed for item in requested)
+            or any(item not in CLEANUP_TARGETS for item in requested)
         ):
-            raise ValueError("Choose only disposable source, download, or analysis caches.")
+            raise ValueError("Choose at least one supported cleanup category.")
         cutoff = datetime.now(timezone.utc).timestamp() - age_days * 86400
-        deleted = 0
-        reclaimed = 0
-        for target in requested:
-            root = (OUTPUT / target).resolve()
-            if not root.exists():
-                continue
-            for path in sorted(root.rglob("*"), key=lambda item: len(item.parts), reverse=True):
-                try:
-                    if path.is_file() and path.stat().st_mtime < cutoff:
-                        reclaimed += path.stat().st_size
-                        path.unlink()
-                        deleted += 1
-                    elif path.is_dir() and not any(path.iterdir()):
-                        path.rmdir()
-                except OSError:
+        categories = {name: {"files": 0, "bytes": 0} for name in CLEANUP_TARGETS if name in requested}
+        items = []
+        failed = 0
+        protected = 0
+
+        def remove(target, path):
+            nonlocal failed
+            try:
+                stat = path.stat()
+                if not dry_run:
+                    path.unlink()
+            except OSError:
+                failed += 1
+                return False
+            categories[target]["files"] += 1
+            categories[target]["bytes"] += stat.st_size
+            items.append({
+                "target": target, "name": path.relative_to(OUTPUT.resolve()).as_posix(),
+                "bytes": stat.st_size,
+            })
+            return True
+
+        # The lock stops a job from starting, or a review being approved, during deletion.
+        with self.lock:
+            if not dry_run and self.db.execute(
+                "SELECT 1 FROM jobs WHERE state IN ('queued','running','cancelling','interrupted') LIMIT 1"
+            ).fetchone():
+                raise ValueError("Wait for queued, running, or interrupted jobs to finish or be resolved before deleting.")
+            used = self._files_in_use()
+            for target in (name for name in categories if not name.endswith("_clips")):
+                root = (OUTPUT / target).resolve()
+                if not root.exists():
                     continue
-        return {"deleted_files": deleted, "reclaimed_bytes": reclaimed}
+                for path in sorted(root.rglob("*"), key=lambda item: len(item.parts), reverse=True):
+                    try:
+                        if not path.resolve().is_relative_to(root):
+                            continue
+                        if path.is_dir():
+                            if not dry_run and not any(path.iterdir()):
+                                path.rmdir()
+                            continue
+                        if file_timestamp(path.stat()) >= cutoff:
+                            continue
+                    except OSError:
+                        failed += 1
+                        continue
+                    if path.resolve() in used:
+                        protected += 1
+                        continue
+                    remove(target, path)
+
+            if any(name.endswith("_clips") for name in categories):
+                uploads = {row["video"]: row["state"] for row in self.db.execute("SELECT video,state FROM uploads")}
+                for path in library_paths():
+                    path = path.resolve()
+                    state = uploads.get(video_id(path))
+                    target = "uploaded_clips" if state == "uploaded" else "unuploaded_clips"
+                    if target not in categories or file_timestamp(path.stat()) >= cutoff:
+                        continue
+                    if path in used or state not in (None, "uploaded"):
+                        protected += 1
+                        continue
+                    if not remove(target, path):
+                        continue
+                    candidates = path.with_name(f".{path.stem}_thumbnail_candidates")
+                    for extra in (path.with_suffix(".jpg"), path.with_name(f"{path.stem}_thumbnail.jpg"),
+                                  *candidates.glob("*")):
+                        if extra.is_file():
+                            remove(target, extra)
+                    if not dry_run:
+                        # Manifests stay so analytics and duplicate checks still know about this clip.
+                        path.with_suffix(".cleaned").touch()
+                        if candidates.is_dir() and not any(candidates.iterdir()):
+                            candidates.rmdir()
+
+        items.sort(key=lambda item: item["bytes"], reverse=True)
+        return {
+            "dry_run": dry_run, "categories": categories,
+            "files": sum(entry["files"] for entry in categories.values()),
+            "bytes": sum(entry["bytes"] for entry in categories.values()),
+            "items": items[:200], "protected": protected, "failed": failed,
+        }
 
     def thumbnail_candidates(self, identifier):
         from thumbnail_studio import extract_candidates
@@ -1685,8 +1782,8 @@ class Handler(BaseHTTPRequestHandler):
                 result = self.server.dashboard.save_settings(data)
             elif path == "/api/source/pick":
                 result = self.server.dashboard.pick_source_file()
-            elif path == "/api/storage/purge":
-                result = self.server.dashboard.purge_disposable_storage(data)
+            elif path == "/api/storage/cleanup":
+                result = self.server.dashboard.cleanup_storage(data)
             elif path == "/api/watch-folders":
                 result = self.server.dashboard.add_watch_folder(data)
             elif path == "/api/watch-folders/poll":

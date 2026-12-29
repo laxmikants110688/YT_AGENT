@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import { api } from '../api/client'
 import type { SystemStatus } from '../api/types'
+import { StorageCleanup } from './StorageCleanup'
 
 interface Props {
   notify: (message: string, isError?: boolean) => void
@@ -10,7 +11,6 @@ const megabytes = (bytes: number) => `${(bytes / 1024 / 1024).toFixed(1)} MB`
 
 export function SystemPanel({ notify }: Props) {
   const [status, setStatus] = useState<SystemStatus | null>(null)
-  const [busy, setBusy] = useState(false)
 
   const refresh = useCallback(async () => {
     try {
@@ -24,22 +24,6 @@ export function SystemPanel({ notify }: Props) {
     const timer = window.setTimeout(() => void refresh(), 0)
     return () => window.clearTimeout(timer)
   }, [refresh])
-
-  const purge = async () => {
-    setBusy(true)
-    try {
-      const result = await api.purgeStorage({
-        older_than_days: 14,
-        targets: ['source_cache', 'downloads', 'analysis_cache'],
-      })
-      notify(`Removed ${result.deleted_files} cache files and reclaimed ${megabytes(result.reclaimed_bytes)}.`)
-      await refresh()
-    } catch (cause) {
-      notify(cause instanceof Error ? cause.message : 'Could not purge local caches.', true)
-    } finally {
-      setBusy(false)
-    }
-  }
 
   return (
     <section className="panel system-panel" id="system" aria-labelledby="system-heading">
@@ -60,9 +44,7 @@ export function SystemPanel({ notify }: Props) {
             <div key={name}><span>{name}</span><strong>{megabytes(bytes)}</strong></div>
           ))}
         </div>
-        <button type="button" className="secondary" disabled={busy} onClick={() => void purge()}>
-          {busy ? 'Cleaning...' : 'Purge disposable caches older than 14 days'}
-        </button>
+        <StorageCleanup notify={notify} onCleaned={refresh} />
       </>}
     </section>
   )
