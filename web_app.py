@@ -43,7 +43,7 @@ DEFAULTS = {
     "use_analytics_model": False, "story_structure": "automatic",
     "visual_analysis": "off", "cloud_frame_consent": False, "semantic_discovery": False,
     "review_highlights": False, "motion_discovery": False, "visual_candidate_limit": 2,
-    "sequence_analysis": False, "full_video_scan": False, "auto_story_plan": False,
+    "sequence_analysis": False, "full_video_scan": False, "scan_depth": "quick", "auto_story_plan": False,
     "auto_retry": True,
 }
 
@@ -150,6 +150,8 @@ def validate_settings(value):
         raise ValueError("OpenAI visual analysis requires explicit consent to send sampled gameplay frames.")
     if settings["sequence_analysis"] and settings["visual_analysis"] == "off":
         raise ValueError("Sequence analysis requires a visual analysis provider.")
+    if settings["scan_depth"] not in ("quick", "full"):
+        raise ValueError("scan_depth must be quick or full.")
     if settings["full_video_scan"] and not settings["review_highlights"]:
         raise ValueError("Full-video scan requires review and approval before rendering.")
     if settings["auto_story_plan"] and (not settings["review_highlights"] or settings["max_clips"] < 2):
@@ -489,7 +491,8 @@ class Dashboard:
             kind,
             settings.get("selector") == "ollama",
             highlights and settings.get("visual_analysis", "off") != "off",
-            highlights and bool(settings.get("full_video_scan")),
+            # Jobs saved before scan depths existed always scanned everything.
+            highlights and bool(settings.get("full_video_scan")) and settings.get("scan_depth", "full"),
             highlights and bool(settings.get("manual_clips")),
         )
 
@@ -853,7 +856,7 @@ class Dashboard:
                 if not manual_config and settings.get("sequence_analysis"):
                     command.append("--sequence-analysis")
                 if not manual_config and settings.get("full_video_scan"):
-                    command.append("--full-video-scan")
+                    command += ["--full-video-scan", "--scan-depth", settings.get("scan_depth", "quick")]
                 if not manual_config and settings.get("auto_story_plan"):
                     command.append("--auto-story-plan")
                 if not manual_config and settings.get("motion_discovery"):

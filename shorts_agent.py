@@ -51,6 +51,7 @@ if hasattr(sys.stderr, "reconfigure"):
 
 # --- Configuration ---
 OLLAMA_MODEL = os.getenv("OLLAMA_MODEL", "qwen3:4b")
+QUICK_SCAN_SEGMENTS = 30
 CLIP_SELECTOR = os.getenv("CLIP_SELECTOR", "ollama").strip().lower()
 GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "").strip()
 GEMINI_MODEL = os.getenv("GEMINI_MODEL", "gemini-3.8-flash").strip()
@@ -2076,6 +2077,7 @@ def select_viral_clips(
     rejected_candidates: list[dict] | None = None,
     sequence_analysis: bool = False,
     full_video_scan: bool = False,
+    scan_depth: str = "quick",
 ) -> ClipSelectionPlan:
     structure_guidance = story_guidance(story_structure, highlight=True)
     if max_clips < 1:
@@ -2133,7 +2135,14 @@ def select_viral_clips(
         ))
     if full_video_scan:
         from visual_analysis import scan_full_video
-        suggestions = scan_full_video(source_video, total_duration)
+        cache_path = None
+        if source_video.is_file():
+            model = os.getenv("OLLAMA_VISION_MODEL", "qwen2.5vl:3b").strip()
+            cache_path = _analysis_cache_path(
+                source_video, "vision-scan", f"v1:{model}:{total_duration:.3f}")
+        suggestions = scan_full_video(
+            source_video, total_duration,
+            limit=QUICK_SCAN_SEGMENTS if scan_depth == "quick" else None, cache_path=cache_path)
         if WEB_JOB_DIR:
             from event_annotations import source_hash
 
@@ -4185,6 +4194,8 @@ def main():
                         help="Analyze nine sampled frames per visual candidate for unverified sequence suggestions.")
     parser.add_argument("--full-video-scan", action="store_true",
                         help="Scan with local Ollama vision at about one frame per second (experimental; requires Studio review).")
+    parser.add_argument("--scan-depth", choices=("quick", "full"), default="quick",
+                        help="quick scans only the 30 loudest/busiest 12-second segments; full scans everything.")
     parser.add_argument("--auto-story-plan", action="store_true",
                         help="Suggest a result-first split with local vision (experimental; requires Studio review).")
     parser.add_argument("--visual-candidate-limit", type=int, choices=range(1, 9), default=8, metavar="1-8",
@@ -4414,6 +4425,7 @@ def main():
             motion_discovery=args.motion_discovery, visual_candidate_limit=args.visual_candidate_limit,
             rejected_candidates=rejected_candidates, sequence_analysis=args.sequence_analysis,
             full_video_scan=args.full_video_scan,
+            scan_depth=args.scan_depth,
         )
 
         if args.auto_story_plan and plan.clips:

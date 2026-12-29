@@ -5,6 +5,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import Mock, patch
 
+import numpy as np
 from PIL import Image
 
 import visual_analysis
@@ -113,6 +114,38 @@ class VisualAnalysisTests(unittest.TestCase):
         self.assertEqual(result[0]["observation"]["possible_format"], "rescue")
         with self.assertRaisesRegex(ValueError, "72 minutes"):
             visual_analysis.scan_full_video(Path("synthetic.mp4"), 4321)
+
+    def test_quick_scan_checks_busiest_segments_and_resumes_from_saved_results(self):
+        frame = bytes(320 * 180 * 3)
+        observation = {"beginning": "Character", "middle": "Doorway", "end": "Room",
+                       "possible_format": "boss", "evidence": "A large enemy is visible."}
+        with tempfile.TemporaryDirectory() as folder:
+            cache = Path(folder) / "scan.json"
+            with (
+                patch.object(visual_analysis, "_activity_scores", return_value=[0, 2, 0, 1]),
+                patch.object(visual_analysis.subprocess, "run", return_value=Mock(stdout=frame * 12)),
+                patch.object(visual_analysis, "_request_image",
+                             side_effect=[json.dumps(observation), RuntimeError("stopped")]) as request,
+            ):
+                with self.assertRaisesRegex(RuntimeError, "stopped"):
+                    visual_analysis.scan_full_video(Path("synthetic.mp4"), 48, limit=2, cache_path=cache)
+                request.side_effect = [json.dumps(observation)]
+                result = visual_analysis.scan_full_video(
+                    Path("synthetic.mp4"), 48, limit=2, cache_path=cache)
+
+        self.assertEqual([item["start_sec"] for item in result], [12, 36])
+        self.assertEqual(request.call_count, 3)
+
+    def test_activity_scores_rank_loud_and_changing_segments(self):
+        audio = np.zeros(8000 * 36, dtype=np.int16)
+        audio[8000 * 14:8000 * 15] = 20000
+        video = np.zeros((36, 96 * 54), dtype=np.uint8)
+        video[30:] = 200
+        with patch.object(visual_analysis.subprocess, "run", side_effect=[
+            Mock(stdout=audio.tobytes()), Mock(stdout=video.tobytes()),
+        ]):
+            scores = visual_analysis._activity_scores(Path("synthetic.mp4"), 36, 3)
+        self.assertEqual(scores, [0, 1, 1])
 
     def test_full_video_scan_rejects_truncated_frames_and_invalid_model_response(self):
         with patch.object(visual_analysis.subprocess, "run", return_value=Mock(stdout=b"incomplete")):

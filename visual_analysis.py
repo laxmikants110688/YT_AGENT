@@ -2,6 +2,7 @@
 
 import base64
 import io
+import json
 import math
 import os
 import subprocess
@@ -9,6 +10,7 @@ from pathlib import Path
 from typing import Literal
 
 import requests
+import numpy as np
 from PIL import Image, ImageDraw
 from pydantic import BaseModel, Field
 
@@ -248,12 +250,58 @@ def plan_story(source: Path, candidate: dict) -> dict:
             "setup": proposal.setup, "payoff": proposal.payoff, "rationale": proposal.rationale}
 
 
-def scan_full_video(source: Path, duration: float) -> list[dict]:
+def _activity_scores(source: Path, duration: float, count: int) -> list[float]:
+    """Cheaply ranks scan segments by loudness and keyframe-to-keyframe picture change."""
+    def decode(*arguments: str) -> bytes:
+        try:
+            return subprocess.run(
+                ["ffmpeg", "-v", "error", *arguments, "-"],
+                check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=900,
+            ).stdout
+        except (OSError, subprocess.SubprocessError):
+            return b""
+
+    def per_segment(values: np.ndarray, first_second: int) -> np.ndarray:
+        best = np.zeros(count)
+        for offset, value in enumerate(values):
+            index = min(count - 1, int((offset + first_second) * count / duration))
+            best[index] = max(best[index], value)
+        return best / best.max() if best.max() > 0 else best
+
+    audio = decode("-i", str(source), "-vn", "-ac", "1", "-ar", "8000", "-f", "s16le")
+    samples = np.frombuffer(audio[:len(audio) // 16000 * 16000], dtype=np.int16).astype(np.float32)
+    loudness = np.sqrt(np.mean(samples.reshape(-1, 8000) ** 2, axis=1))
+
+    width, height = 96, 54
+    video = decode("-skip_frame", "nokey", "-i", str(source), "-an",
+                   "-vf", f"fps=1,scale={width}:{height},format=gray", "-f", "rawvideo")
+    frames = np.frombuffer(video[:len(video) // (width * height) * (width * height)], dtype=np.uint8)
+    frames = frames.reshape(-1, width * height).astype(np.int16)
+    change = np.abs(np.diff(frames, axis=0)).mean(axis=1)
+
+    scores = per_segment(loudness, 0) + per_segment(change, 1)
+    if not scores.any():
+        raise RuntimeError("Could not measure audio or motion to choose segments; use the full scan depth.")
+    return scores.tolist()
+
+
+def _load_scan_cache(path: Path | None) -> dict:
+    if path is None:
+        return {}
+    try:
+        saved = json.loads(path.read_text(encoding="utf-8"))
+        return {key: SequenceObservation.model_validate(value).model_dump() for key, value in saved.items()}
+    except (OSError, ValueError, AttributeError):
+        return {}
+
+
+def scan_full_video(source: Path, duration: float, limit: int | None = None,
+                    cache_path: Path | None = None) -> list[dict]:
     if isinstance(duration, bool) or not isinstance(duration, (int, float)) or not math.isfinite(duration) or duration <= 0:
         raise ValueError("Video duration must be a positive finite number.")
     count = math.ceil(duration / 12)
-    if count > 360:
-        raise ValueError("Full-video scan supports sources up to 72 minutes.")
+    if limit is None and count > 360:
+        raise ValueError("Full-video scan supports sources up to 72 minutes; use the quick scan depth.")
     prompt = (
         "These frames are sampled at approximately one per second from a continuous portion of gameplay. "
         "Read them left to right, then top to bottom. Describe only what is visible in the beginning, "
@@ -265,35 +313,61 @@ def scan_full_video(source: Path, duration: float) -> list[dict]:
     suggestions = []
     width, height = 320, 180
     frame_bytes = width * height * 3
-    for index in range(count):
+    selected = list(range(count))
+    if limit is not None and count > limit:
+        print(f"      Ranking {count} segments by loudness and motion...", flush=True)
+        scores = _activity_scores(source, duration, count)
+        # A quarter of the picks at most from any sixth, so one loud stretch cannot take them all.
+        picked, per_sixth = [], [0] * 6
+        for index in sorted(selected, key=lambda i: -scores[i]):
+            if len(picked) < limit and per_sixth[index * 6 // count] < math.ceil(limit / 4):
+                picked.append(index)
+                per_sixth[index * 6 // count] += 1
+        selected = sorted(picked)
+        print(f"      Quick scan: checking {len(selected)} of {count} segments.", flush=True)
+    saved = _load_scan_cache(cache_path)
+    pending = [index for index in selected if str(index) not in saved]
+    if len(pending) < len(selected):
+        print(f"      Reusing {len(selected) - len(pending)} saved scan results.", flush=True)
+    for index in selected:
         start, end = duration * index / count, duration * (index + 1) / count
-        print(f"      Scanning gameplay segment {index + 1}/{count} with local vision...", flush=True)
-        try:
-            result = subprocess.run(
-                ["ffmpeg", "-v", "error", "-ss", str(start), "-t", str(end - start), "-i", str(source),
-                 "-vf", f"fps=1,scale={width}:{height}:force_original_aspect_ratio=decrease,"
-                        f"pad={width}:{height}:(ow-iw)/2:(oh-ih)/2,format=rgb24",
-                 "-frames:v", "12", "-f", "rawvideo", "-"],
-                check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=120,
-            )
-        except (OSError, subprocess.SubprocessError) as exc:
-            raise RuntimeError(f"Could not decode scan segment {index + 1}: {exc}") from exc
-        if not result.stdout or len(result.stdout) % frame_bytes or len(result.stdout) > 12 * frame_bytes:
-            raise RuntimeError(f"Scan segment {index + 1} has incomplete frame data.")
-        frames = len(result.stdout) // frame_bytes
-        if frames < max(1, math.floor(end - start) - 1):
-            raise RuntimeError(f"Scan segment {index + 1} ended before the expected frames were decoded.")
-        sheet = Image.new("RGB", (width * 3, (height + 24) * math.ceil(frames / 3)), "black")
-        draw = ImageDraw.Draw(sheet)
-        for frame_index in range(frames):
-            x, y = frame_index % 3 * width, frame_index // 3 * (height + 24)
-            data = result.stdout[frame_index * frame_bytes:(frame_index + 1) * frame_bytes]
-            sheet.paste(Image.frombytes("RGB", (width, height), data), (x, y + 24))
-            draw.text((x + 5, y + 5), f"Frame {frame_index + 1}", fill="white")
-        buffer = io.BytesIO()
-        sheet.save(buffer, format="JPEG", quality=85)
-        image = base64.b64encode(buffer.getvalue()).decode("ascii")
-        observation = _parse_sequence(_request_image(image, "ollama", "", prompt, SequenceObservation), "ollama")
+        observation = saved.get(str(index))
+        if observation is None:
+            # Numbered over unsaved segments only, so the queue's time estimate stays accurate.
+            print(f"      Scanning gameplay segment {pending.index(index) + 1}/{len(pending)} "
+                  "with local vision...", flush=True)
+            try:
+                result = subprocess.run(
+                    ["ffmpeg", "-v", "error", "-ss", str(start), "-t", str(end - start), "-i", str(source),
+                     "-vf", f"fps=1,scale={width}:{height}:force_original_aspect_ratio=decrease,"
+                            f"pad={width}:{height}:(ow-iw)/2:(oh-ih)/2,format=rgb24",
+                     "-frames:v", "12", "-f", "rawvideo", "-"],
+                    check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=120,
+                )
+            except (OSError, subprocess.SubprocessError) as exc:
+                raise RuntimeError(f"Could not decode scan segment {index + 1}: {exc}") from exc
+            if not result.stdout or len(result.stdout) % frame_bytes or len(result.stdout) > 12 * frame_bytes:
+                raise RuntimeError(f"Scan segment {index + 1} has incomplete frame data.")
+            frames = len(result.stdout) // frame_bytes
+            if frames < max(1, math.floor(end - start) - 1):
+                raise RuntimeError(f"Scan segment {index + 1} ended before the expected frames were decoded.")
+            sheet = Image.new("RGB", (width * 3, (height + 24) * math.ceil(frames / 3)), "black")
+            draw = ImageDraw.Draw(sheet)
+            for frame_index in range(frames):
+                x, y = frame_index % 3 * width, frame_index // 3 * (height + 24)
+                data = result.stdout[frame_index * frame_bytes:(frame_index + 1) * frame_bytes]
+                sheet.paste(Image.frombytes("RGB", (width, height), data), (x, y + 24))
+                draw.text((x + 5, y + 5), f"Frame {frame_index + 1}", fill="white")
+            buffer = io.BytesIO()
+            sheet.save(buffer, format="JPEG", quality=85)
+            image = base64.b64encode(buffer.getvalue()).decode("ascii")
+            observation = _parse_sequence(
+                _request_image(image, "ollama", "", prompt, SequenceObservation), "ollama")
+            if cache_path is not None:
+                saved[str(index)] = observation
+                temporary = cache_path.with_name(f".{cache_path.name}.tmp")
+                temporary.write_text(json.dumps(saved, ensure_ascii=False), encoding="utf-8")
+                temporary.replace(cache_path)
         if observation["possible_format"] not in ("other", "uncertain"):
             suggestions.append({"start_sec": round(start, 3), "end_sec": round(end, 3),
                                 "observation": observation})

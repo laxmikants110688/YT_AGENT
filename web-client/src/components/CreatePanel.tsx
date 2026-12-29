@@ -111,7 +111,8 @@ export function CreatePanel({ videos, refresh, notify }: Props) {
               {!videos.length ? <span>No videos yet. Generate highlights first.</span> : videos.map((video) => <label key={video.id}><input type="checkbox" checked={settings.b_roll.includes(video.id)} onChange={(event) => update('b_roll', event.target.checked ? [...settings.b_roll, video.id] : settings.b_roll.filter((id) => id !== video.id))} />{video.title}</label>)}
             </div></fieldset>
             <div className="checks">
-              <Check label="Scan the full video with local Ollama vision (requires review)" checked={settings.full_video_scan} onChange={(value) => update('full_video_scan', value)} />
+              <Check label="Scan gameplay with local Ollama vision (requires review)" checked={settings.full_video_scan} onChange={(value) => update('full_video_scan', value)} />
+              {settings.full_video_scan && <label>Scan depth<select value={settings.scan_depth} onChange={(event) => update('scan_depth', event.target.value as Settings['scan_depth'])}><option value="quick">Quick: 30 loudest and busiest moments (about 45 min on CPU)</option><option value="full">Full video: much slower, can take hours</option></select></label>}
               <Check label="Suggest result-first story edits (experimental)" checked={settings.auto_story_plan} onChange={(value) => update('auto_story_plan', value)} />
               <Check label="Analyze nine sampled frames per visual candidate" checked={settings.sequence_analysis} onChange={(value) => update('sequence_analysis', value)} />
               <Check label="Discover moments across the transcript" checked={settings.semantic_discovery} onChange={(value) => update('semantic_discovery', value)} />

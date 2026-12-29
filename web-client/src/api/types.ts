@@ -33,6 +33,7 @@ export interface Settings {
   visual_candidate_limit: number
   sequence_analysis: boolean
   full_video_scan: boolean
+  scan_depth: 'quick' | 'full'
   auto_story_plan: boolean
   auto_retry: boolean
 }
