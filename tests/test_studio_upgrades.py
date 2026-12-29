@@ -375,6 +375,90 @@ class StudioUpgradesUnitTests(unittest.TestCase):
             plan = shorts_agent.select_viral_clips(1867.0, [], [], "", max_clips=2, selector="ollama")
         self.assertEqual([c.start_sec for c in plan.clips], [550.0, 1252.0])
 
+    def test_karaoke_ass_and_playbook_ass_never_overlap_dialogue_timestamps(self):
+        # Overlapping / rapid Whisper word timings like the real Gears E-Day longform run
+        rapid_words = [
+            {"word": "E", "start": 1.78, "end": 1.86},
+            {"word": "-day", "start": 1.86, "end": 1.94},
+            {"word": "hit", "start": 1.92, "end": 2.18},
+            {"word": "the", "start": 2.18, "end": 2.30},
+            {"word": "headlines.", "start": 2.30, "end": 2.62},
+            {"word": "Next", "start": 2.62, "end": 2.90},
+        ]
+        with tempfile.TemporaryDirectory() as tmp:
+            ass_16 = Path(tmp) / "lf.ass"
+            longform_studio._write_karaoke_ass_16x9(rapid_words, ass_16)
+            lines = [line for line in ass_16.read_text(encoding="utf-8-sig").splitlines() if line.startswith("Dialogue:")]
+            self.assertGreaterEqual(len(lines), 5)
+            prev_end = ""
+            for line in lines:
+                parts = line.split(",", 3)
+                start_ts, end_ts = parts[1], parts[2]
+                self.assertGreater(end_ts, start_ts)
+                if prev_end:
+                    self.assertGreaterEqual(start_ts, prev_end, f"Overlap found: {prev_end} > {start_ts}")
+                prev_end = end_ts
+
+            ass_9 = Path(tmp) / "short.ass"
+            clip = shorts_agent.ShortClipCandidate(
+                clip_id=1, start_sec=0.0, end_sec=10.0, virality_score=80,
+                hook_banner_text="TEST HOOK", focal_pointer_label="TEST",
+                cta_overlay_text="CTA", raw_title="Title", two_emojis="🔥🎮",
+                niche_tags=["A", "B", "C"], reasoning="Test",
+            )
+            shorts_agent.build_playbook_ass(clip, rapid_words, ass_9, "Arial", include_playbook_overlays=False)
+            short_lines = [line for line in ass_9.read_text(encoding="utf-8").splitlines() if line.startswith("Dialogue:")]
+            prev_end = ""
+            for line in short_lines:
+                parts = line.split(",", 3)
+                start_ts, end_ts = parts[1], parts[2]
+                self.assertGreater(end_ts, start_ts)
+                if prev_end:
+                    self.assertGreaterEqual(start_ts, prev_end)
+                prev_end = end_ts
+
+    def test_flywheel_uses_clean_master_and_disables_duplicate_watermark(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            job_dir = root / "lf_job"
+            shorts_ready = job_dir / "shorts_ready"
+            shorts_ready.mkdir(parents=True)
+            lf_mp4 = shorts_ready / "longform_test.mp4"
+            lf_mp4.write_bytes(b"captioned")
+            clean_mp4 = job_dir / "raw_stitched_16x9.mp4"
+            clean_mp4.write_bytes(b"clean")
+            lf_mp4.with_suffix(".sources.json").write_text(
+                json.dumps({
+                    "format": "longform-16x9",
+                    "game": "Gears",
+                    "title": "Gears Breakdown",
+                    "broll_has_watermark": True,
+                    "captions_burned": True,
+                    "chapters": [{"chapter": 1, "title": "Opening", "start_sec": 0.0, "end_sec": 30.0}],
+                }),
+                encoding="utf-8",
+            )
+            out_dir = root / "fw_job"
+            rendered = out_dir / "shorts_ready" / "short_1.mp4"
+
+            def fake_render(source, clip, words, *args, **kwargs):
+                rendered.parent.mkdir(parents=True, exist_ok=True)
+                rendered.write_bytes(b"mp4")
+                return rendered
+
+            with (
+                patch.object(shorts_agent, "get_video_duration", return_value=60.0),
+                patch.object(shorts_agent, "transcribe_video_words", return_value=[{"word": "hi", "start": 0.5, "end": 1.0}]),
+                patch.object(shorts_agent, "ensure_assets", return_value=("Arial", root / "h.wav", root / "c.wav")),
+                patch.object(shorts_agent, "render_vertical_short", side_effect=fake_render) as render_mock,
+            ):
+                longform_studio.extract_flywheel_shorts(lf_mp4, out_dir, max_shorts=1, include_captions=True)
+
+            self.assertEqual(render_mock.call_args.args[0], clean_mp4)
+            self.assertTrue(render_mock.call_args.kwargs["include_captions"])
+            self.assertEqual(render_mock.call_args.kwargs["brand_kit_data"]["watermark_position"], "off")
+            self.assertEqual(render_mock.call_args.kwargs["caption_margin_v"], 500)
+
 
 if __name__ == "__main__":
     unittest.main()

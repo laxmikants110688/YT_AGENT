@@ -208,6 +208,29 @@ def create_longform_thumbnail(
     return output_path
 
 
+def _chunk_caption_words(words: list[dict[str, Any]], max_words: int = 4, max_chars: int = 28) -> list[list[dict[str, Any]]]:
+    """Group words into compact, readable single-line phrases that break cleanly on punctuation."""
+    chunks: list[list[dict[str, Any]]] = []
+    current: list[dict[str, Any]] = []
+    current_chars = 0
+    for word in words:
+        token = word["word"]
+        projected = current_chars + (1 if current else 0) + len(token)
+        if current and (len(current) >= max_words or projected > max_chars):
+            chunks.append(current)
+            current = []
+            current_chars = 0
+        current.append(word)
+        current_chars += (1 if len(current) > 1 else 0) + len(token)
+        if token.endswith((".", "?", "!", ";")):
+            chunks.append(current)
+            current = []
+            current_chars = 0
+    if current:
+        chunks.append(current)
+    return chunks
+
+
 def _write_karaoke_ass_16x9(
     words: list[dict[str, Any]],
     ass_path: Path,
@@ -216,28 +239,55 @@ def _write_karaoke_ass_16x9(
     theme = brand_kit.validate_brand_kit(kit)
     preset = brand_kit.CAPTION_PRESETS.get(theme["caption_preset"], brand_kit.CAPTION_PRESETS["mrbeast-pop"])
     active_color = brand_kit.hex_to_ass_bgr(theme["primary_color"])
+    # Sleek, single-line 16:9 caption styling with crisp dark outline and zero overlap
     header = (
         "[Script Info]\nScriptType: v4.00+\nPlayResX: 1920\nPlayResY: 1080\nWrapStyle: 2\nScaledBorderAndShadow: yes\n\n"
         "[V4+ Styles]\n"
         "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n"
-        f"Style: Karaoke,{preset['font']},64,{preset['primary']},{active_color},{preset['outline']},&H80000000,-1,0,0,0,100,100,0,0,1,{preset['outline_width']},{preset['shadow']},2,100,100,80,1\n\n"
+        f"Style: Karaoke,{preset['font']},50,{preset['primary']},{active_color},{preset['outline']},&HA0000000,-1,0,0,0,100,100,0,0,1,4,2,2,140,140,68,1\n\n"
         "[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n"
     )
-    dialogues = []
-    cleaned = [
-        {
-            "word": re.sub(r"[\\{}]", "", str(w.get("word", "")).strip()).upper(),
-            "start": float(w.get("start", 0.0)),
-            "end": float(w.get("end", 0.0)),
-        }
-        for w in words
-        if str(w.get("word", "")).strip()
+    cleaned = sorted(
+        (
+            {
+                "word": re.sub(r"[\\{}]", "", str(w.get("word", "")).strip()).upper(),
+                "start": max(0.0, float(w.get("start", 0.0))),
+                "end": max(0.0, float(w.get("end", 0.0))),
+            }
+            for w in words
+            if str(w.get("word", "")).strip()
+        ),
+        key=lambda item: (item["start"], item["end"]),
+    )
+    # Enforce strictly monotonic, non-overlapping centisecond intervals so libass NEVER stacks lines.
+    dialogues: list[str] = []
+    chunks = _chunk_caption_words(cleaned, max_words=4, max_chars=28)
+    flat_next_start: list[float | None] = [
+        cleaned[idx + 1]["start"] if idx + 1 < len(cleaned) else None
+        for idx in range(len(cleaned))
     ]
-    for i in range(0, len(cleaned), 4):
-        group = cleaned[i : i + 4]
+    word_cursor = 0
+    last_end_cs = 0
+    for group in chunks:
         for active_idx, cur in enumerate(group):
-            st = shorts_agent._ass_ts(cur["start"])
-            et = shorts_agent._ass_ts(max(cur["end"], cur["start"] + 0.08))
+            next_start = flat_next_start[word_cursor]
+            word_cursor += 1
+            start_cs = max(last_end_cs, int(round(cur["start"] * 100)))
+            raw_end = cur["end"]
+            if active_idx + 1 < len(group):
+                raw_end = group[active_idx + 1]["start"]
+            elif next_start is not None:
+                raw_end = min(raw_end + 0.12, next_start)
+            else:
+                raw_end = raw_end + 0.20
+            if next_start is not None:
+                raw_end = min(raw_end, next_start)
+            end_cs = int(round(max(0.0, raw_end) * 100))
+            if end_cs <= start_cs:
+                continue
+            last_end_cs = end_cs
+            st = shorts_agent._ass_ts(start_cs / 100.0)
+            et = shorts_agent._ass_ts(end_cs / 100.0)
             tokens = [
                 f"{{\\c{active_color}&}}{tok['word']}{{\\c{preset['primary']}&}}"
                 if j == active_idx
@@ -492,6 +542,9 @@ def render_longform_video(config: dict[str, Any], job_dir: Path) -> Path:
             "tts_provider": tts_provider,
             "music_used": bool(music_path),
             "music_license_note": kit.get("music_license_note", "") if music_path else "",
+            "captions_burned": bool(include_captions),
+            "broll_has_watermark": bool(b_roll_paths),
+            "clean_master_path": str(stitched_mp4.resolve()),
             "duration_seconds": round(cursor, 2),
             "sources": sources,
             "created_at_utc": datetime.now(timezone.utc).isoformat(),
@@ -547,9 +600,34 @@ def extract_flywheel_shorts(
 
     selected = chapters[:max_shorts]
     theme = brand_kit.validate_brand_kit(kit)
+    # Use the clean uncaptioned 16:9 master if available so Flywheel Shorts never double-burn captions!
+    source_for_shorts = longform_video
+    clean_candidate = None
+    if isinstance(manifest.get("clean_master_path"), str) and manifest["clean_master_path"]:
+        clean_candidate = Path(manifest["clean_master_path"])
+    else:
+        sibling_raw = longform_video.parent.parent / "raw_stitched_16x9.mp4"
+        if sibling_raw.is_file():
+            clean_candidate = sibling_raw
+    using_clean_master = bool(clean_candidate and clean_candidate.is_file())
+    if using_clean_master and clean_candidate is not None:
+        source_for_shorts = clean_candidate
+        print(f"[Flywheel] Using clean uncaptioned master {clean_candidate.name} to avoid overlapping captions.", flush=True)
+
+    # Avoid double-burning captions if the only available source already has burned-in 16:9 captions.
+    render_captions = bool(include_captions)
+    if not using_clean_master and (manifest.get("captions_burned") or manifest.get("format") == "longform-16x9"):
+        render_captions = False
+        print("[Flywheel] Parent already has burned captions and no clean master was found; skipping duplicate captions.", flush=True)
+
+    # Prevent double floating watermarks when parent B-roll already carries a channel watermark.
+    flywheel_kit = dict(theme)
+    if manifest.get("broll_has_watermark") or manifest.get("format") == "longform-16x9":
+        flywheel_kit["watermark_position"] = "off"
+
     output_dir = job_dir / "shorts_ready"
     output_dir.mkdir(parents=True, exist_ok=True)
-    words = shorts_agent.transcribe_video_words(longform_video) if include_captions else []
+    words = shorts_agent.transcribe_video_words(source_for_shorts) if render_captions else []
     font_family, hook_sfx, cta_sfx = shorts_agent.ensure_assets()
     parent_title = str(manifest.get("title") or longform_video.stem)
     game = str(manifest.get("game") or "")
@@ -579,13 +657,15 @@ def extract_flywheel_shorts(
                 reasoning=f"Extracted from Long-Form chapter '{ch_title}' to funnel viewers to full video.",
             )
             mp4 = shorts_agent.render_vertical_short(
-                longform_video,
+                source_for_shorts,
                 clip,
                 words,
                 font_family,
                 hook_sfx,
                 cta_sfx,
-                include_captions=include_captions,
+                include_captions=render_captions,
+                brand_kit_data=flywheel_kit,
+                caption_margin_v=500,
             )
             short_manifest = {
                 "format": "flywheel-short",

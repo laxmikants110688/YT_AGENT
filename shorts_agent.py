@@ -3015,6 +3015,7 @@ def build_playbook_ass(
     split: float | None = None,
     include_playbook_overlays: bool = True,
     caption_preset: str | None = None,
+    caption_margin_v: int = 640,
 ):
     """
     Generates an Advanced SubStation Alpha (.ass) overlay on 1080x1920 containing:
@@ -3046,7 +3047,7 @@ PlayResY: 1920
 
 [V4+ Styles]
 Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
-Style: Caption,{cap_font},{cap_size},{cap_primary},{cap_active},{cap_outline},&H90000000,-1,0,0,0,100,100,1,0,1,{cap_outline_w},{cap_shadow},2,55,55,640,1
+Style: Caption,{cap_font},{cap_size},{cap_primary},{cap_active},{cap_outline},&H90000000,-1,0,0,0,100,100,1,0,1,{cap_outline_w},{cap_shadow},2,55,55,{caption_margin_v},1
 Style: HookBanner,{font_family},74,&H0000FFFF,&H00FFFFFF,&H00000000,&HC0000000,-1,0,0,0,100,100,1,0,3,14,0,8,50,50,240,1
 Style: Pointer,{font_family},64,&H002222FF,&H00FFFFFF,&H00000000,&H00000000,-1,0,0,0,100,100,0,0,1,5,2,8,50,50,410,1
 Style: MidCTA,{font_family},60,&H00FFFFFF,&H0000FFFF,&H00141414,&HD8101010,-1,0,0,0,100,100,1,0,3,16,0,2,40,40,360,1
@@ -3081,20 +3082,29 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
             f"Dialogue: 2,{_ass_ts(cta_start)},{_ass_ts(cta_end)},MidCTA,,0,0,0,,{cta_styled}"
         )
 
-    # 3. MrBeast-Style Word-by-Word Pop Captions (3 words per chunk, just below center)
+    # 3. MrBeast-Style Word-by-Word Pop Captions (3 words per chunk, strictly non-overlapping)
     rel_words = _caption_words(all_words, clip, clip_dur, split)
 
     chunk_size = 3
+    last_end_cs = 0
     for i in range(0, len(rel_words), chunk_size):
         chunk = rel_words[i : i + chunk_size]
         for active_idx, cur in enumerate(chunk):
-            st = _ass_ts(cur["start"])
+            raw_start = float(cur["start"])
             if active_idx + 1 < len(chunk):
-                et = _ass_ts(chunk[active_idx + 1]["start"])
+                raw_end = float(chunk[active_idx + 1]["start"])
             elif i + chunk_size < len(rel_words):
-                et = _ass_ts(min(cur["end"] + 0.12, rel_words[i + chunk_size]["start"]))
+                raw_end = min(float(cur["end"]) + 0.12, float(rel_words[i + chunk_size]["start"]))
             else:
-                et = _ass_ts(min(clip_dur, cur["end"] + 0.25))
+                raw_end = min(clip_dur, float(cur["end"]) + 0.25)
+
+            start_cs = max(last_end_cs, int(round(max(0.0, raw_start) * 100)))
+            end_cs = int(round(max(0.0, raw_end) * 100))
+            if end_cs <= start_cs:
+                continue
+            last_end_cs = end_cs
+            st = _ass_ts(start_cs / 100.0)
+            et = _ass_ts(end_cs / 100.0)
 
             tokens = []
             for j, tok in enumerate(chunk):
@@ -3141,6 +3151,7 @@ def render_vertical_short(
     result_first_at: float | None = None,
     brand_kit_data: dict | None = None,
     apply_jump_cut: bool = False,
+    caption_margin_v: int = 640,
 ) -> Path:
     duration = round(clip.end_sec - clip.start_sec, 3)
     if result_first_at is not None and (
@@ -3191,6 +3202,7 @@ def render_vertical_short(
                 split=split,
                 include_playbook_overlays=False,
                 caption_preset=(brand_kit_data or {}).get("caption_preset"),
+                caption_margin_v=caption_margin_v,
             )
             escaped_caption_path = (
                 caption_path.resolve().as_posix().replace("\\", "/")
