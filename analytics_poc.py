@@ -82,7 +82,7 @@ def load_uploads(database: Path, today) -> tuple[list[dict], dict]:
             skipped["too_recent"] += 1
             continue
         try:
-            path = web_app.video_path(identifier)
+            path = web_app.video_path(identifier, allow_cleaned=True)
             manifest = web_app.read_manifest(path)
         except (ValueError, RuntimeError):
             skipped["missing_video_or_context"] += 1

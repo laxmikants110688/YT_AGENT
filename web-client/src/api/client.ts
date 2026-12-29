@@ -1,6 +1,8 @@
 import type {
   AnalyticsLearningStatus,
   AnalyticsModelStatus,
+  CleanupResult,
+  CleanupTarget,
   GameRecommendations,
   HighlightReview,
   Job,
@@ -112,8 +114,8 @@ export const api = {
   }) => request<ViralGamingSnapshot>('/api/research/gaming-viral', payload),
   systemStatus: () => request<SystemStatus>('/api/system-status'),
   pickSource: () => request<{ path: string }>('/api/source/pick', {}),
-  purgeStorage: (payload: { older_than_days: number; targets: string[] }) =>
-    request<{ deleted_files: number; reclaimed_bytes: number }>('/api/storage/purge', payload),
+  cleanupStorage: (payload: { older_than_days: number; targets: CleanupTarget[]; dry_run: boolean }) =>
+    request<CleanupResult>('/api/storage/cleanup', payload),
   scoreVideo: (video: string) => request<ViralScorecard>('/api/videos/score', { video }),
   thumbnailCandidates: (video: string) =>
     request<ThumbnailCandidates>(`/api/videos/${video}/thumbnail-candidates`),

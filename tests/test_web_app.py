@@ -1,5 +1,6 @@
 import base64
 import json
+import os
 import tempfile
 import threading
 import time
@@ -46,6 +47,45 @@ class DashboardTests(unittest.TestCase):
                 return
             time.sleep(0.02)
         self.fail("Timed out waiting for dashboard state.")
+
+    def test_storage_cleanup_previews_then_deletes_only_unused_stale_files(self):
+        dashboard = self.dashboard()
+        cache = self.output / "source_cache"
+        cache.mkdir()
+        stale, in_use, fresh = cache / "stale.mp4", cache / "used.mp4", cache / "fresh.mp4"
+        for path in (stale, in_use, fresh):
+            path.write_bytes(b"12345")
+        manifest = self.video.with_suffix(".highlight.json")
+        manifest.write_text("{}", encoding="utf-8")
+        for path in (stale, in_use, self.video):
+            os.utime(path, (1_000_000, 1_000_000))
+        dashboard.save_settings(dict(web_app.DEFAULTS, source=str(in_use)))
+        identifier = web_app.video_id(self.video)
+        request = {"targets": ["source_cache", "uploaded_clips", "unuploaded_clips"], "older_than_days": 7}
+
+        with patch.object(web_app, "file_timestamp", lambda stat: stat.st_mtime):
+            preview = dashboard.cleanup_storage(request)
+            self.assertEqual((preview["files"], preview["protected"]), (2, 1))
+            self.assertEqual(preview["categories"]["unuploaded_clips"]["files"], 1)
+            self.assertTrue(stale.exists() and self.video.exists())
+
+            with dashboard.db:
+                dashboard.db.execute(
+                    "INSERT INTO jobs (id,kind,state,settings,created) VALUES ('a','highlights','queued','{}','')")
+            with self.assertRaisesRegex(ValueError, "Wait for queued"):
+                dashboard.cleanup_storage({**request, "dry_run": False})
+            with dashboard.db:
+                dashboard.db.execute("DELETE FROM jobs")
+                dashboard.db.execute("INSERT INTO uploads VALUES (?,'uploaded','','')", (identifier,))
+
+            result = dashboard.cleanup_storage({**request, "dry_run": False})
+
+        self.assertEqual(result["categories"]["uploaded_clips"]["files"], 1)
+        self.assertFalse(stale.exists() or self.video.exists())
+        self.assertTrue(in_use.exists() and fresh.exists() and manifest.exists())
+        with self.assertRaises(ValueError):
+            web_app.video_path(identifier)
+        self.assertEqual(web_app.video_path(identifier, allow_cleaned=True), self.video.resolve())
 
     def test_settings_validate_consent_and_store_without_credentials(self):
         dashboard = self.dashboard()

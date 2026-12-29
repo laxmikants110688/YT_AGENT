@@ -154,6 +154,18 @@ export interface SystemStatus {
   storage_bytes: Record<string, number>
 }
 
+export type CleanupTarget = 'source_cache' | 'downloads' | 'analysis_cache' | 'uploaded_clips' | 'unuploaded_clips'
+
+export interface CleanupResult {
+  dry_run: boolean
+  files: number
+  bytes: number
+  protected: number
+  failed: number
+  categories: Partial<Record<CleanupTarget, { files: number; bytes: number }>>
+  items: Array<{ target: CleanupTarget; name: string; bytes: number }>
+}
+
 export interface ViralScorecard {
   score: number
   duration_seconds: number
