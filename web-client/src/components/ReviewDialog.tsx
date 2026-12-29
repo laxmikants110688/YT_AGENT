@@ -34,8 +34,27 @@ export function ReviewDialog({ jobId, onClose, onApproved, notify }: Props) {
       return
     }
     setBusy(true)
+    setError('')
     try {
-      await api.approveReview(jobId, { selected: [...selected], edits })
+      const selectedIds = [...selected]
+      const editList = review.source_duration
+        ? selectedIds.map((id) => {
+            const clip = review.clips.find((item) => item.clip_id === id)
+            const range = edits[id] ?? {
+              start_sec: clip?.start_sec ?? 0,
+              end_sec: clip?.end_sec ?? 0,
+            }
+            return {
+              clip_id: id,
+              start_sec: Number(range.start_sec),
+              end_sec: Number(range.end_sec),
+            }
+          })
+        : undefined
+      await api.approveReview(
+        jobId,
+        editList ? { selected: selectedIds, edits: editList } : { selected: selectedIds },
+      )
       notify('Highlight review approved. The job is queued for rendering.')
       await onApproved()
       onClose()

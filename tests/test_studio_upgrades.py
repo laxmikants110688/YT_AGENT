@@ -482,6 +482,39 @@ class StudioUpgradesUnitTests(unittest.TestCase):
         self.assertTrue(req_deep.call_args.kwargs["think"])
         self.assertEqual(req_deep.call_args.kwargs["num_ctx"], 12288)
 
+    def test_storage_cleanup_deletes_only_checked_selected_files(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            output = Path(tmp) / "output"
+            cache = output / "source_cache"
+            cache.mkdir(parents=True)
+            keep_file = cache / "keep.mp4"
+            drop_file = cache / "drop.mp4"
+            keep_file.write_bytes(b"1234")
+            drop_file.write_bytes(b"12345678")
+            with (
+                patch.object(job_process, "_create_group", return_value=Mock()),
+                patch.object(web_app, "OUTPUT", output),
+                patch.object(web_app, "JOBS_DIR", output / "web_jobs"),
+                patch.object(web_app, "WEB_DIR", output / "web"),
+            ):
+                dash = web_app.Dashboard(output / "web" / "test.sqlite3", start_workers=False)
+                try:
+                    preview = dash.cleanup_storage({
+                        "targets": ["source_cache"], "older_than_days": 0, "dry_run": True,
+                    })
+                    self.assertEqual(preview["files"], 2)
+                    result = dash.cleanup_storage({
+                        "targets": ["source_cache"],
+                        "older_than_days": 0,
+                        "dry_run": False,
+                        "selected_files": ["source_cache/drop.mp4"],
+                    })
+                    self.assertEqual(result["files"], 1)
+                    self.assertTrue(keep_file.exists())
+                    self.assertFalse(drop_file.exists())
+                finally:
+                    dash.close()
+
 
 if __name__ == "__main__":
     unittest.main()

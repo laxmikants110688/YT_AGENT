@@ -766,6 +766,37 @@ class DashboardTests(unittest.TestCase):
         self.assertTrue(settings["captions"])
         self.assertTrue(Path(settings["manual_clips"]).is_file())
 
+    def test_manual_clipping_ignores_saved_full_video_scan_and_auto_story_plan(self):
+        dashboard = self.dashboard()
+        dashboard.save_settings({
+            **web_app.DEFAULTS,
+            "full_video_scan": True,
+            "auto_story_plan": True,
+            "review_highlights": True,
+            "visual_analysis": "ollama",
+            "sequence_analysis": True,
+            "max_clips": 2,
+        })
+        job_id = dashboard.enqueue_manual_clips({
+            "source": str(self.video),
+            "clips": [
+                {"start_sec": 0, "end_sec": 30, "title": "Manual Clip", "hook": "WATCH THIS MOMENT"},
+            ],
+            "settings": {"captions": True, "review_highlights": False, "auto_retry": False},
+        })
+        row = dashboard.db.execute(
+            "SELECT settings,state,kind FROM jobs WHERE id=?", (job_id,)
+        ).fetchone()
+        settings = json.loads(row["settings"])
+        self.assertEqual(row["kind"], "highlights")
+        self.assertEqual(row["state"], "queued")
+        self.assertFalse(settings["full_video_scan"])
+        self.assertFalse(settings["auto_story_plan"])
+        self.assertFalse(settings["review_highlights"])
+        self.assertEqual(settings["visual_analysis"], "off")
+        self.assertFalse(settings["sequence_analysis"])
+        self.assertEqual(settings["max_clips"], 1)
+
     def test_manual_clipping_accepts_twitch_url_through_source_cache(self):
         dashboard = self.dashboard()
         cached = self.output / "source_cache" / "twitch_video.mp4"

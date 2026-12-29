@@ -96,7 +96,7 @@ export const api = {
   review: (id: string) => request<HighlightReview>(`/api/jobs/${id}/review`),
   approveReview: (
     id: string,
-    payload: { selected: number[]; edits?: Record<number, { start_sec: number; end_sec: number }>; variants?: unknown[] },
+    payload: { selected: number[]; edits?: Array<{ clip_id: number; start_sec: number; end_sec: number }>; variants?: unknown[] },
   ) => request<{ ok: true }>(`/api/jobs/${id}/review`, payload),
   videos: () => request<VideoItem[]>('/api/videos'),
   gameRecommendations: () => request<GameRecommendations>('/api/game-recommendations', {}),
@@ -115,7 +115,7 @@ export const api = {
   }) => request<ViralGamingSnapshot>('/api/research/gaming-viral', payload),
   systemStatus: () => request<SystemStatus>('/api/system-status'),
   pickSource: () => request<{ path: string }>('/api/source/pick', {}),
-  cleanupStorage: (payload: { older_than_days: number; targets: CleanupTarget[]; dry_run: boolean }) =>
+  cleanupStorage: (payload: { older_than_days: number; targets: CleanupTarget[]; dry_run: boolean; selected_files?: string[] }) =>
     request<CleanupResult>('/api/storage/cleanup', payload),
   scoreVideo: (video: string) => request<ViralScorecard>('/api/videos/score', { video }),
   thumbnailCandidates: (video: string) =>

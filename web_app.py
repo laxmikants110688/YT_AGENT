@@ -378,9 +378,25 @@ class Dashboard:
             raise ValueError("Enter a local gameplay source.")
         if not isinstance(clips, list) or not 1 <= len(clips) <= 8:
             raise ValueError("Add between one and eight manual clips.")
-        settings = validate_settings({**self.settings(), **(data.get("settings") or {})})
-        settings["source"] = source.strip()
-        settings["formats"] = ["highlights"]
+        extra_settings = data.get("settings") or {}
+        if not isinstance(extra_settings, dict):
+            raise ValueError("Settings must be an object.")
+        settings = validate_settings({
+            **self.settings(),
+            **extra_settings,
+            "source": source.strip(),
+            "formats": ["highlights"],
+            "max_clips": len(clips),
+            "selector": "ollama",
+            "tts_provider": "kokoro",
+            "review_highlights": False,
+            "full_video_scan": False,
+            "auto_story_plan": False,
+            "semantic_discovery": False,
+            "motion_discovery": False,
+            "visual_analysis": "off",
+            "sequence_analysis": False,
+        })
         settings["auto_retry"] = bool(data.get("auto_retry", settings["auto_retry"]))
         job_id = uuid.uuid4().hex
         created = utc_now()
@@ -1464,8 +1480,8 @@ class Dashboard:
         if not isinstance(data, dict):
             raise ValueError("Storage cleanup settings must be an object.")
         age_days = data.get("older_than_days", 14)
-        if type(age_days) is not int or not 1 <= age_days <= 3650:
-            raise ValueError("older_than_days must be from 1 to 3650.")
+        if type(age_days) is not int or not 0 <= age_days <= 3650:
+            raise ValueError("older_than_days must be from 0 to 3650.")
         dry_run = data.get("dry_run", True)
         if type(dry_run) is not bool:
             raise ValueError("dry_run must be true or false.")
@@ -1476,6 +1492,16 @@ class Dashboard:
             or any(item not in CLEANUP_TARGETS for item in requested)
         ):
             raise ValueError("Choose at least one supported cleanup category.")
+        raw_selected = data.get("selected_files")
+        selected_set = None
+        if raw_selected is not None:
+            if (
+                not isinstance(raw_selected, list)
+                or not raw_selected
+                or any(not isinstance(item, str) or not item.strip() or ".." in item.split("/") for item in raw_selected)
+            ):
+                raise ValueError("Select at least one valid file to delete.")
+            selected_set = {item.strip() for item in raw_selected}
         cutoff = datetime.now(timezone.utc).timestamp() - age_days * 86400
         categories = {name: {"files": 0, "bytes": 0} for name in CLEANUP_TARGETS if name in requested}
         items = []
@@ -1484,6 +1510,9 @@ class Dashboard:
 
         def remove(target, path):
             nonlocal failed
+            rel_name = path.relative_to(OUTPUT.resolve()).as_posix()
+            if selected_set is not None and rel_name not in selected_set:
+                return False
             try:
                 stat = path.stat()
                 if not dry_run:
@@ -1494,7 +1523,7 @@ class Dashboard:
             categories[target]["files"] += 1
             categories[target]["bytes"] += stat.st_size
             items.append({
-                "target": target, "name": path.relative_to(OUTPUT.resolve()).as_posix(),
+                "target": target, "name": rel_name,
                 "bytes": stat.st_size,
             })
             return True

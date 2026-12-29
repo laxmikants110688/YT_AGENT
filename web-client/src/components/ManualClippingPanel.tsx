@@ -46,7 +46,13 @@ export function ManualClippingPanel({ refresh, notify }: Props) {
     if (!preview) return
     setBusy(true)
     try {
-      const settings: Partial<Settings> = { captions, review_highlights: false, auto_retry: false }
+      const settings: Partial<Settings> = {
+        captions,
+        review_highlights: false,
+        full_video_scan: false,
+        auto_story_plan: false,
+        auto_retry: false,
+      }
       const result = await api.enqueueManual({
         source: preview.source,
         clips: ranges,
