@@ -12,6 +12,8 @@ import requests
 from PIL import Image, ImageDraw
 from pydantic import BaseModel, Field
 
+import ollama_server
+
 
 class Observation(BaseModel):
     observation: str
@@ -119,7 +121,7 @@ def _request_image(image: str, provider: str, api_key: str, prompt: str, schema:
         if not model:
             raise RuntimeError("OLLAMA_VISION_MODEL must name an installed vision-capable model.")
         try:
-            response = requests.post(
+            response = ollama_server.post(
                 "http://127.0.0.1:11434/api/generate",
                 json={"model": model, "prompt": prompt, "images": [image],
                       "format": schema.model_json_schema(), "stream": False},

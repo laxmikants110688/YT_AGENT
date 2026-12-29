@@ -38,6 +38,7 @@ from googleapiclient.errors import HttpError
 from googleapiclient.http import MediaFileUpload
 from pydantic import BaseModel, Field
 
+import ollama_server
 from story_structure import STRUCTURES, guidance as story_guidance
 from review_validation import example_for_clip, validate_approval
 
@@ -2808,7 +2809,7 @@ def _request_ollama_json(
         raise RuntimeError("OLLAMA_READ_TIMEOUT_SECONDS must be a positive integer.")
 
     try:
-        with requests.post(
+        with ollama_server.post(
             "http://localhost:11434/api/generate",
             json={
                 "model": OLLAMA_MODEL,
