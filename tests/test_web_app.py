@@ -102,6 +102,31 @@ class DashboardTests(unittest.TestCase):
         self.assertEqual(states, {"a": "cancelled", "b": "queued"})
         self.assertTrue(dashboard.draining.is_set())
 
+    def test_jobs_report_typical_duration_and_time_left_in_the_current_step(self):
+        dashboard = self.dashboard()
+        settings = json.dumps({"selector": "copilot"})
+        rows = [("1" * 32, "completed", 100), ("2" * 32, "completed", 300),
+                ("3" * 32, "completed", 200), ("4" * 32, "running", None)]
+        with dashboard.db:
+            for job_id, state, seconds in rows:
+                dashboard.db.execute(
+                    "INSERT INTO jobs (id,kind,state,settings,created,run_seconds) VALUES (?,'highlights',?,?,'',?)",
+                    (job_id, state, settings, seconds))
+        log = self.jobs_dir / ("4" * 32) / "job.log"
+        log.parent.mkdir(parents=True)
+
+        def running_job(segment, now):
+            log.write_text(f"[3/6] Selecting\nScanning gameplay segment {segment}/10\n", encoding="utf-8")
+            with patch.object(web_app.time, "time", return_value=now):
+                return dashboard.jobs()[0]
+
+        first = running_job(2, 1000.0)
+        self.assertNotIn("step_remaining_seconds", first)
+        self.assertEqual((first["typical_seconds"], first["typical_samples"]), (200, 3))
+        self.assertEqual(first["progress"], "Scanning gameplay segment 2/10")
+        # Two segments in 60s leaves segments 4-10 at 30s each.
+        self.assertEqual(running_job(4, 1060.0)["step_remaining_seconds"], 210)
+
     def test_settings_validate_consent_and_store_without_credentials(self):
         dashboard = self.dashboard()
         settings = dict(web_app.DEFAULTS, selector="copilot", formats=["top-5"], game="Example")

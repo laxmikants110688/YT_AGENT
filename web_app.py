@@ -7,6 +7,7 @@ import re
 import secrets
 import shutil
 import sqlite3
+import statistics
 import subprocess
 import sys
 import threading
@@ -218,6 +219,11 @@ class Dashboard:
                 self.db.execute(
                     "ALTER TABLE jobs ADD COLUMN auto_retries INTEGER NOT NULL DEFAULT 0"
                 )
+            for column in ("started", "run_seconds"):
+                if column not in job_columns:
+                    self.db.execute(f"ALTER TABLE jobs ADD COLUMN {column} REAL")
+        self._backfill_run_seconds()
+        self.step_marks = {}
         self.scheduler = None
         if start_workers:
             self.scheduler = threading.Thread(target=self._schedule, daemon=True)
@@ -455,16 +461,88 @@ class Dashboard:
             raise RuntimeError(f"{selector} did not return every clip exactly once.")
         return [config["clips"][index - 1] for index in order]
 
+    def _backfill_run_seconds(self):
+        """Times jobs finished before timing was recorded, using their log file."""
+        rows = self.db.execute(
+            "SELECT id FROM jobs WHERE state='completed' AND run_seconds IS NULL"
+        ).fetchall()
+        for row in rows:
+            job_dir = JOBS_DIR / row["id"]
+            # A reviewed job's log also spans the time spent waiting for the reviewer.
+            if (job_dir / "highlight_review.json").exists():
+                continue
+            try:
+                info = (job_dir / "job.log").stat()
+            except OSError:
+                continue
+            seconds = info.st_mtime - getattr(info, "st_birthtime", info.st_ctime)
+            if seconds > 0:
+                with self.db:
+                    self.db.execute("UPDATE jobs SET run_seconds=? WHERE id=?", (seconds, row["id"]))
+
+    @staticmethod
+    def _timing_profile(kind, settings):
+        settings = json.loads(settings)
+        # Scan and vision options are saved on every job but only slow down highlights.
+        highlights = kind == "highlights"
+        return (
+            kind,
+            settings.get("selector") == "ollama",
+            highlights and settings.get("visual_analysis", "off") != "off",
+            highlights and bool(settings.get("full_video_scan")),
+            highlights and bool(settings.get("manual_clips")),
+        )
+
+    def _step_remaining(self, job_id, log):
+        """Estimates the current counted step from the pace observed since it was first seen."""
+        for line in reversed(log.splitlines()):
+            if re.search(r"\[\d+/\d+\]", line):
+                break
+            match = re.search(r"(Scanning gameplay segment|Visual candidate|Selecting region) (\d+)/(\d+)", line)
+            if not match:
+                continue
+            step, current, total = match[1], int(match[2]), int(match[3])
+            now = time.time()
+            mark = self.step_marks.get(job_id)
+            if not mark or mark[:2] != (step, total) or current < mark[2]:
+                self.step_marks[job_id] = (step, total, current, now)
+                return None
+            finished = current - mark[2]
+            if finished < 1:
+                return None
+            # The item being processed still counts as remaining.
+            return round((now - mark[3]) / finished * (total - current + 1))
+        return None
+
     def jobs(self):
         with self.lock:
             rows = self.db.execute(
-                "SELECT id,kind,state,created,detail,auto_retries FROM jobs "
+                "SELECT id,kind,state,created,detail,auto_retries,settings,started FROM jobs "
                 "ORDER BY rowid DESC LIMIT 100"
             ).fetchall()
+            history = {}
+            for row in self.db.execute(
+                "SELECT kind,settings,run_seconds FROM jobs "
+                "WHERE state='completed' AND run_seconds IS NOT NULL ORDER BY rowid DESC LIMIT 200"
+            ):
+                history.setdefault(self._timing_profile(row["kind"], row["settings"]), []).append(row["run_seconds"])
         result = []
         for row in rows:
             job = dict(row)
-            job["progress"] = self._job_progress(job["id"]) if job["state"] == "running" else ""
+            settings, started = job.pop("settings"), job.pop("started")
+            running = job["state"] == "running"
+            job["progress"] = self._job_progress(job["id"]) if running else ""
+            if running or job["state"] == "queued":
+                samples = history.get(self._timing_profile(job["kind"], settings))
+                if samples:
+                    job["typical_seconds"] = round(statistics.median(samples))
+                    job["typical_samples"] = len(samples)
+            if running:
+                if started:
+                    job["elapsed_seconds"] = max(0, round(time.time() - started))
+                remaining = self._step_remaining(job["id"], self.log(job["id"]))
+                if remaining is not None:
+                    job["step_remaining_seconds"] = remaining
             result.append(job)
         return result
 
@@ -549,6 +627,9 @@ class Dashboard:
         text = self.log(job_id)
         visual = ""
         for line in reversed(text.splitlines()):
+            scan = re.search(r"Scanning gameplay segment (\d+/\d+)", line)
+            if scan:
+                return f"Scanning gameplay segment {scan.group(1)}"
             candidate = re.search(r"Visual candidate (\d+/\d+)", line)
             if candidate and not visual:
                 visual = f" · visual candidate {candidate.group(1)}"
@@ -722,7 +803,8 @@ class Dashboard:
                     if row["kind"] not in ("highlights", "cinematic") and game in active_games:
                         continue
                     with self.db:
-                        self.db.execute("UPDATE jobs SET state='running' WHERE id=?", (row["id"],))
+                        self.db.execute("UPDATE jobs SET state='running', started=? WHERE id=?",
+                                        (time.time(), row["id"]))
                     running.append(row)
                     if row["kind"] not in ("highlights", "cinematic"):
                         active_games.add(game)
@@ -818,6 +900,7 @@ class Dashboard:
                     if not row or row["state"] != "running":
                         return
                     process, group = job_process.start(command, cwd=ROOT, env=env, log=log)
+                    worker_started = time.monotonic()
                     self.processes[job["id"]] = (process, group)
                     with self.db:
                         self.db.execute(
@@ -827,6 +910,12 @@ class Dashboard:
                 returncode = process.wait()
                 with self.lock:
                     group.close()
+                    # Accumulates across the analysis and post-review render runs.
+                    with self.db:
+                        self.db.execute(
+                            "UPDATE jobs SET run_seconds=COALESCE(run_seconds,0)+? WHERE id=?",
+                            (time.monotonic() - worker_started, job["id"]),
+                        )
             files = [p for p in (job_dir / "shorts_ready").glob("*.mp4") if ".partial." not in p.name]
             if returncode == 0 and "--review-before-render" in command and review_path.is_file():
                 state, detail = "awaiting_review", "Review highlights before rendering."

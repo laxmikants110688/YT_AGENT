@@ -45,6 +45,10 @@ export interface Job {
   detail: string
   progress?: string
   auto_retries?: number
+  elapsed_seconds?: number
+  step_remaining_seconds?: number
+  typical_seconds?: number
+  typical_samples?: number
 }
 
 export interface ManifestSource {

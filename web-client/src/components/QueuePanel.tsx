@@ -48,6 +48,7 @@ export function QueuePanel({ jobs, refresh, notify }: Props) {
             return <article className="job" key={job.id}>
               <div className="job-top"><strong>{job.kind.replaceAll('-', ' ')}</strong><span className={`state state-${job.state}`}>{job.state.replaceAll('_', ' ')}</span></div>
               <p>{new Date(job.created).toLocaleString()} · {job.progress || job.detail || 'Waiting for a worker.'}{job.auto_retries ? ` · Automatic retry ${job.auto_retries}/1` : ''}</p>
+              {timing(job) && <p className="job-timing">{timing(job)}</p>}
               {['queued', 'running', 'awaiting_review'].includes(job.state) && <button className="secondary" type="button" onClick={() => void act(job.id, 'cancel')}>{job.state === 'awaiting_review' ? 'Cancel review' : `Cancel ${job.state} job`}</button>}
               {job.state === 'awaiting_review' && <button className="primary" type="button" onClick={() => setReviewId(job.id)}>Review highlights before rendering</button>}
               {job.state === 'interrupted' && <button className="secondary" type="button" onClick={() => void act(job.id, 'resolve')}>Resume queue after checking worker</button>}
@@ -59,6 +60,24 @@ export function QueuePanel({ jobs, refresh, notify }: Props) {
       {reviewId && <ReviewDialog jobId={reviewId} onClose={() => setReviewId(null)} onApproved={refresh} notify={notify} />}
     </section>
   )
+}
+
+function duration(seconds: number) {
+  const minutes = Math.round(seconds / 60)
+  if (minutes < 1) return 'under 1 min'
+  if (minutes < 60) return `${minutes} min`
+  return `${Math.floor(minutes / 60)} h ${minutes % 60} min`
+}
+
+function timing(job: Job) {
+  const parts: string[] = []
+  if (job.elapsed_seconds !== undefined) parts.push(`Running for ${duration(job.elapsed_seconds)}`)
+  if (job.step_remaining_seconds !== undefined) parts.push(`about ${duration(job.step_remaining_seconds)} left in this step`)
+  else if (job.state === 'running') parts.push('time left not yet known')
+  if (job.typical_seconds !== undefined) {
+    parts.push(`similar jobs usually take ${duration(job.typical_seconds)} in total (${job.typical_samples} past run${job.typical_samples === 1 ? '' : 's'})`)
+  } else if (job.state === 'queued') parts.push('No estimate yet: no similar job has finished')
+  return parts.join(' · ')
 }
 
 function jobDate(job: Job) {
