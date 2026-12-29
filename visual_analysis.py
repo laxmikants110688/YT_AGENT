@@ -36,6 +36,47 @@ class StoryProposal(BaseModel):
     rationale: str
 
 
+def _extract_jpeg_frames(data: bytes, limit: int) -> list[bytes]:
+    frames: list[bytes] = []
+    offset = 0
+    while len(frames) < limit:
+        start = data.find(b"\xff\xd8", offset)
+        end = data.find(b"\xff\xd9", start + 2) if start >= 0 else -1
+        if start < 0 or end < 0:
+            break
+        frames.append(data[start:end + 2])
+        offset = end + 2
+    return frames
+
+
+def _extract_single_frame(source: Path, timestamp: float, width: int, height: int) -> bytes:
+    """Fallback single-frame extractor tolerant of VFR/Twitch VOD keyframe seek gaps."""
+    scale_filter = (
+        f"scale={width}:{height}:force_original_aspect_ratio=decrease,"
+        f"pad={width}:{height}:(ow-iw)/2:(oh-ih)/2,setsar=1"
+    )
+    for delta in (0.0, -0.5, -1.5, 0.5):
+        ts = max(0.0, timestamp + delta)
+        try:
+            res = subprocess.run(
+                [
+                    "ffmpeg", "-v", "error", "-ss", f"{ts:.3f}", "-i", str(source),
+                    "-frames:v", "1", "-vf", scale_filter,
+                    "-an", "-sn", "-dn", "-f", "image2pipe", "-vcodec", "mjpeg", "-",
+                ],
+                check=True,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                timeout=45,
+            )
+            frames = _extract_jpeg_frames(res.stdout, 1)
+            if frames:
+                return frames[0]
+        except (subprocess.SubprocessError, OSError):
+            continue
+    raise RuntimeError(f"Could not extract frame near {timestamp:.1f}s.")
+
+
 def build_contact_sheet(source: Path, candidates: list[dict]) -> bytes:
     if not candidates or len(candidates) > 8:
         raise ValueError("Visual analysis requires between one and eight candidates per request.")
@@ -50,10 +91,12 @@ def build_contact_sheet(source: Path, candidates: list[dict]) -> bytes:
     command = ["ffmpeg", "-v", "error"]
     filters = []
     for index, (_, _, _, timestamp) in enumerate(samples):
-        command.extend(["-ss", str(timestamp), "-t", "0.1", "-i", str(source)])
+        # Use a 2-second read window (not 0.1s) so VFR/Twitch VOD keyframe seek gaps still yield a frame.
+        command.extend(["-ss", str(timestamp), "-t", "2", "-i", str(source)])
         filters.append(
-            f"[{index}:v]select='eq(n\\,0)',"
-            f"scale={width}:{height}:force_original_aspect_ratio=decrease[v{index}]"
+            f"[{index}:v]trim=end_frame=1,"
+            f"scale={width}:{height}:force_original_aspect_ratio=decrease,"
+            f"pad={width}:{height}:(ow-iw)/2:(oh-ih)/2,setsar=1,setpts=PTS-STARTPTS[v{index}]"
         )
     concat_inputs = "".join(f"[v{index}]" for index in range(len(samples)))
     filters.append(f"{concat_inputs}concat=n={len(samples)}:v=1:a=0[outv]")
@@ -61,6 +104,7 @@ def build_contact_sheet(source: Path, candidates: list[dict]) -> bytes:
         "-filter_complex", ";".join(filters), "-map", "[outv]", "-an", "-sn", "-dn",
         "-fps_mode", "vfr", "-f", "image2pipe", "-vcodec", "mjpeg", "-",
     ])
+    frames: list[bytes] = []
     try:
         data = subprocess.run(
             command,
@@ -69,22 +113,16 @@ def build_contact_sheet(source: Path, candidates: list[dict]) -> bytes:
             stderr=subprocess.PIPE,
             timeout=max(60, len(samples) * 10),
         ).stdout
-    except (subprocess.SubprocessError, OSError) as exc:
-        raise RuntimeError(f"Could not extract visual samples in one FFmpeg call: {exc}") from exc
+        frames = _extract_jpeg_frames(data, len(samples))
+    except (subprocess.SubprocessError, OSError):
+        frames = []
 
-    frames = []
-    offset = 0
-    while len(frames) < len(samples):
-        start = data.find(b"\xff\xd8", offset)
-        end = data.find(b"\xff\xd9", start + 2) if start >= 0 else -1
-        if start < 0 or end < 0:
-            break
-        frames.append(data[start:end + 2])
-        offset = end + 2
     if len(frames) != len(samples):
-        raise RuntimeError(
-            f"Could not extract all visual samples: expected {len(samples)}, got {len(frames)}."
-        )
+        # Resilient fallback: extract each sampled timestamp individually so VFR/corrupt packets don't abort the job.
+        frames = [
+            _extract_single_frame(source, timestamp, width, height)
+            for _, _, _, timestamp in samples
+        ]
 
     for frame_data, (row, column, item, timestamp) in zip(frames, samples):
         try:

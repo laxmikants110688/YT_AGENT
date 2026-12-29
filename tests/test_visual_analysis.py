@@ -159,6 +159,19 @@ class VisualAnalysisTests(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "invalid sequence"):
                 visual_analysis.scan_full_video(Path("synthetic.mp4"), 15)
 
+    def test_contact_sheet_falls_back_when_single_pass_returns_fewer_frames(self):
+        image = io.BytesIO()
+        Image.new("RGB", (320, 180), "green").save(image, format="JPEG")
+        jpg = image.getvalue()
+        # Simulate single-pass returning only 6 of 9 frames (Twitch VFR seek drop), then fallback succeeds per frame.
+        side_effects = [Mock(stdout=jpg * 6)] + [Mock(stdout=jpg) for _ in range(9)]
+        windows = [{"clip_id": 1, "start_sec": i * 10, "end_sec": (i + 1) * 10} for i in range(3)]
+        with patch.object(visual_analysis.subprocess, "run", side_effect=side_effects) as ffmpeg:
+            data = visual_analysis.build_contact_sheet(Path("twitch_vod.mp4"), windows)
+        self.assertEqual(ffmpeg.call_count, 10)
+        with Image.open(io.BytesIO(data)) as sheet:
+            self.assertEqual(sheet.size, (960, 630))
+
 
 if __name__ == "__main__":
     unittest.main()
