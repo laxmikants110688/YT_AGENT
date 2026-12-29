@@ -1862,7 +1862,7 @@ def _discover_transcript_candidates(
             raw = _request_agent_json_with_retry(prompt, selector, TranscriptMoments, "transcript moment discovery")
         else:
             raw = _request_ollama_json(
-                prompt, think=False, num_ctx=12288, num_predict=2048,
+                prompt, think=False, num_ctx=4096, num_predict=768,
                 task_description="discovering transcript moments", response_schema=TranscriptMoments,
             )
         try:
@@ -2108,7 +2108,8 @@ def select_viral_clips(
     if selector != "ollama":
         print(f"[3/6] Selecting Shorts with {provider_name} model {provider_model}...")
     else:
-        print(f"[3/6] Selecting Shorts with local {provider_name} model {provider_model} (thinking enabled)...")
+        mode_label = "thinking enabled" if _ollama_thinking_enabled() else "fast mode"
+        print(f"[3/6] Selecting Shorts with local {provider_name} model {provider_model} ({mode_label})...")
     candidates = _build_candidate_windows(
         total_duration,
         words,
@@ -2787,13 +2788,19 @@ def _request_openai_json(prompt: str, task_description: str) -> str:
     return response_text
 
 
+def _ollama_thinking_enabled() -> bool:
+    return os.getenv("OLLAMA_THINK", "false").strip().lower() in {"1", "true", "yes", "on"}
+
+
 def _request_ollama_region_choice(prompt: str) -> RegionClipChoice:
+    thinking = _ollama_thinking_enabled()
     response_text = _request_ollama_json(
         prompt,
-        think=True,
-        num_ctx=12288,
-        num_predict=8192,
-        task_description="thinking through candidate selection",
+        think=thinking,
+        num_ctx=12288 if thinking else 4096,
+        num_predict=8192 if thinking else 512,
+        task_description="thinking through candidate selection" if thinking else "selecting best candidate",
+        response_schema=None if thinking else RegionClipChoice,
     )
     try:
         return RegionClipChoice.model_validate_json(response_text)
@@ -2807,8 +2814,9 @@ def _request_ollama_clip_plan(prompt: str) -> ClipSelectionPlan:
         prompt,
         think=False,
         num_ctx=4096,
-        num_predict=1024,
+        num_predict=768,
         task_description="formatting the selected clip",
+        response_schema=ClipSelectionPlan,
     )
     try:
         return ClipSelectionPlan.model_validate_json(response_text)

@@ -459,6 +459,29 @@ class StudioUpgradesUnitTests(unittest.TestCase):
             self.assertEqual(render_mock.call_args.kwargs["brand_kit_data"]["watermark_position"], "off")
             self.assertEqual(render_mock.call_args.kwargs["caption_margin_v"], 500)
 
+    def test_ollama_region_choice_defaults_to_fast_mode_and_supports_thinking_opt_in(self):
+        with (
+            patch.dict("os.environ", {}, clear=False),
+            patch.object(shorts_agent, "_request_ollama_json", return_value='{"clip_id": 2}') as req,
+        ):
+            import os
+            os.environ.pop("OLLAMA_THINK", None)
+            choice = shorts_agent._request_ollama_region_choice("pick best")
+        self.assertEqual(choice.clip_id, 2)
+        self.assertFalse(req.call_args.kwargs["think"])
+        self.assertEqual(req.call_args.kwargs["num_ctx"], 4096)
+        self.assertEqual(req.call_args.kwargs["num_predict"], 512)
+        self.assertIs(req.call_args.kwargs["response_schema"], shorts_agent.RegionClipChoice)
+
+        with (
+            patch.dict("os.environ", {"OLLAMA_THINK": "true"}),
+            patch.object(shorts_agent, "_request_ollama_json", return_value='{"clip_id": null}') as req_deep,
+        ):
+            choice_deep = shorts_agent._request_ollama_region_choice("pick best")
+        self.assertIsNone(choice_deep.clip_id)
+        self.assertTrue(req_deep.call_args.kwargs["think"])
+        self.assertEqual(req_deep.call_args.kwargs["num_ctx"], 12288)
+
 
 if __name__ == "__main__":
     unittest.main()
