@@ -48,6 +48,19 @@ python shorts_agent.py --auth-only
 If the OAuth client file is missing, Analytics access is declined, or the Analytics API is disabled, the app reports a warning and continues selecting with transcript, audio, and trend signals.
 If an Analytics request returns HTTP 403, the warning includes Google's error reason. Enable the YouTube Analytics API in the same Google Cloud project as the OAuth client for `accessNotConfigured`; for `insufficientPermissions`, grant Analytics read access again (if needed, move `token.json` aside before rerunning `--auth-only`). Also confirm the authorized Google account manages the channel.
 
+## Desktop App (Windows)
+
+Run once from the project folder:
+
+```powershell
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt
+.\.venv\Scripts\python.exe desktop_app.py --install-shortcut
+```
+
+Then open **Shorts Studio** from the Desktop or Start menu. It shows the same interface and data in its own window with no console, using Microsoft Edge WebView2 (included with current Windows). It rebuilds the interface only when its sources change (Node.js required). Closing the window while jobs run asks first, then cancels them; queued jobs resume next time. If the browser Studio is already running, the window only displays it. Startup problems are logged to `output\web\desktop.log`.
+
+This is a launcher for this project folder, not a standalone installer: keep the folder, `.venv`, FFmpeg and Node.js in place, and recreate the shortcut if you move the folder.
+
 ## Local Web Dashboard
 
 Double-click `Run Shorts Studio.bat`, or run `.\.venv\Scripts\python.exe web_app.py --open`, then visit `http://127.0.0.1:8765`. Keep the console window open while jobs run. The server binds to this computer only; it has no multi-user accounts and must not be exposed through a network proxy. Preferences and job records are stored locally under `output\web`; API keys stay in `.env`, not in the dashboard settings.

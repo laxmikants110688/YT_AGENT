@@ -87,6 +87,21 @@ class DashboardTests(unittest.TestCase):
             web_app.video_path(identifier)
         self.assertEqual(web_app.video_path(identifier, allow_cleaned=True), self.video.resolve())
 
+    def test_stop_running_jobs_cancels_and_blocks_new_starts(self):
+        dashboard = self.dashboard()
+        with dashboard.db:
+            for job_id, state in (("a", "running"), ("b", "queued")):
+                dashboard.db.execute(
+                    "INSERT INTO jobs (id,kind,state,settings,created) VALUES (?,'highlights',?,'{}','')",
+                    (job_id, state))
+
+        self.assertEqual(dashboard.active_work(), (1, 0))
+        self.assertTrue(dashboard.stop_running_jobs(timeout=1))
+
+        states = dict(dashboard.db.execute("SELECT id,state FROM jobs").fetchall())
+        self.assertEqual(states, {"a": "cancelled", "b": "queued"})
+        self.assertTrue(dashboard.draining.is_set())
+
     def test_settings_validate_consent_and_store_without_credentials(self):
         dashboard = self.dashboard()
         settings = dict(web_app.DEFAULTS, selector="copilot", formats=["top-5"], game="Example")

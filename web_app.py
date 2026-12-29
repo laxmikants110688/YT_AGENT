@@ -10,6 +10,7 @@ import sqlite3
 import subprocess
 import sys
 import threading
+import time
 import uuid
 import webbrowser
 from datetime import datetime, timezone
@@ -173,6 +174,7 @@ class Dashboard:
         self.processes = {}
         self.manual_sources = {}
         self.stop_event = threading.Event()
+        self.draining = threading.Event()
         database.parent.mkdir(parents=True, exist_ok=True)
         self.db = sqlite3.connect(str(database), check_same_thread=False)
         self.db.row_factory = sqlite3.Row
@@ -220,6 +222,31 @@ class Dashboard:
         if start_workers:
             self.scheduler = threading.Thread(target=self._schedule, daemon=True)
             self.scheduler.start()
+
+    def active_work(self):
+        """Counts running jobs and in-progress uploads that closing the app would interrupt."""
+        with self.lock:
+            return (
+                self.db.execute("SELECT COUNT(*) FROM jobs WHERE state IN ('running','cancelling')").fetchone()[0],
+                self.db.execute("SELECT COUNT(*) FROM uploads WHERE state='uploading'").fetchone()[0],
+            )
+
+    def stop_running_jobs(self, timeout=15):
+        """Cancels running jobs before shutdown; returns False if any did not stop in time."""
+        self.draining.set()
+        with self.lock:
+            running = [row["id"] for row in self.db.execute("SELECT id FROM jobs WHERE state='running'")]
+        for job_id in running:
+            try:
+                self.cancel_job(job_id)
+            except (ValueError, RuntimeError):
+                pass
+        deadline = time.monotonic() + timeout
+        while self.active_work()[0]:
+            if time.monotonic() >= deadline:
+                return False
+            time.sleep(0.1)
+        return True
 
     def close(self):
         self.stop_event.set()
@@ -668,7 +695,7 @@ class Dashboard:
     def _schedule(self):
         while not self.stop_event.is_set():
             with self.lock:
-                if self.db.execute("SELECT 1 FROM jobs WHERE state='interrupted' LIMIT 1").fetchone():
+                if self.draining.is_set() or self.db.execute("SELECT 1 FROM jobs WHERE state='interrupted' LIMIT 1").fetchone():
                     queued = []
                 else:
                     queued = self.db.execute("SELECT * FROM jobs WHERE state='queued' ORDER BY rowid").fetchall()
