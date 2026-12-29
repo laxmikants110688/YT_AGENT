@@ -116,7 +116,7 @@ export function RoadmapToolsPanel({ videos, notify }: Props) {
           <p className="hint">Files appear only after two polls observe an unchanged, non-zero file.</p>
           {watchFolders.map((folder) => <label className="inline-check" key={folder.id}><input type="checkbox" checked={folder.enabled} onChange={(event) => void api.toggleWatchFolder(folder.id, event.target.checked).then(refresh).catch((cause: unknown) => notify(String(cause), true))} />{folder.label} · {folder.path}</label>)}
           <div className="tool-list">
-            {watchedFiles.slice(0, 8).map((file) => <div key={file.id}><strong>{file.name}</strong><span>{file.folder_label} · {(file.size_bytes / 1024 / 1024).toFixed(1)} MB</span><small>{file.path}</small></div>)}
+            {watchedFiles.slice(0, 8).map((file) => <div key={file.id}><strong>{file.name}</strong><span>{file.folder_label} · {(file.size_bytes / 1024 / 1024).toFixed(1)} MB</span><small>{file.path}</small><div className="actions"><button type="button" className="secondary" onClick={() => void api.quickClipWatchedFile({ path: file.path, enqueue: false }).then(() => notify(`Loaded ${file.name} into Create source.`)).catch((c: unknown) => notify(String(c), true))}>Send to Create</button><button type="button" className="primary" onClick={() => void api.quickClipWatchedFile({ path: file.path, enqueue: true }).then(() => notify(`Quick Auto-Clip queued for ${file.name}.`)).catch((c: unknown) => notify(String(c), true))}>Quick Auto-Clip</button></div></div>)}
             {!watchedFiles.length && <p className="hint">No stable recordings detected yet.</p>}
           </div>
           <button type="button" className="secondary" onClick={() => void api.pollWatchFolders().then(() => refresh())}>Scan now</button>

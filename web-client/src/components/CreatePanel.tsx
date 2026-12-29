@@ -97,6 +97,7 @@ export function CreatePanel({ videos, refresh, notify }: Props) {
           <Check label="Review and approve highlight selections before rendering" checked={settings.review_highlights} onChange={(value) => update('review_highlights', value)} />
           <Check label="Propose motion-change windows locally (experimental)" checked={settings.motion_discovery} onChange={(value) => update('motion_discovery', value)} />
           <Check label="Add spoken-word captions to highlights" checked={settings.captions} onChange={(value) => update('captions', value)} />
+          <Check label="Auto jump-cut dead air (>0.7s silence with smooth audio crossfades)" checked={Boolean(settings.jump_cut)} onChange={(value) => update('jump_cut', value)} />
         </div>
         <details className="disclosure">
           <summary><span>Advanced options<small>Story, vision, B-roll and learning</small></span></summary>

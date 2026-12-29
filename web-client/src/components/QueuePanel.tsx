@@ -15,14 +15,21 @@ const activeStates = new Set<Job['state']>(['queued', 'running', 'cancelling'])
 export function QueuePanel({ jobs, refresh, notify }: Props) {
   const [reviewId, setReviewId] = useState<string | null>(null)
 
-  const act = async (id: string, action: 'cancel' | 'resolve') => {
+  const act = async (id: string, action: 'cancel' | 'resolve' | 'resume') => {
     try {
       if (action === 'cancel') await api.cancelJob(id)
+      else if (action === 'resume') await api.resumeJob(id)
       else {
         if (!window.confirm('Have you checked that the worker process and its video-processing children have stopped?')) return
         await api.resolveJob(id)
       }
-      notify(action === 'cancel' ? 'Cancellation requested. Completed clips remain in the library.' : 'Interrupted job resolved. The queue may resume.')
+      notify(
+        action === 'cancel'
+          ? 'Cancellation requested. Completed clips remain in the library.'
+          : action === 'resume'
+            ? 'Job requeued from its last saved stage checkpoint.'
+            : 'Interrupted job resolved. The queue may resume.',
+      )
       await refresh()
     } catch (cause) {
       notify(cause instanceof Error ? cause.message : 'The job action failed.', true)
@@ -49,8 +56,10 @@ export function QueuePanel({ jobs, refresh, notify }: Props) {
               <div className="job-top"><strong>{job.kind.replaceAll('-', ' ')}</strong><span className={`state state-${job.state}`}>{job.state.replaceAll('_', ' ')}</span></div>
               <p>{new Date(job.created).toLocaleString()} · {job.progress || job.detail || 'Waiting for a worker.'}{job.auto_retries ? ` · Automatic retry ${job.auto_retries}/1` : ''}</p>
               {timing(job) && <p className="job-timing">{timing(job)}</p>}
+              {job.checkpoint?.has_checkpoint && <p className="hint">Checkpoint stages done: {job.checkpoint.completed_stages.join(' → ')} · Next: {job.checkpoint.next_stage_label}</p>}
               {['queued', 'running', 'awaiting_review'].includes(job.state) && <button className="secondary" type="button" onClick={() => void act(job.id, 'cancel')}>{job.state === 'awaiting_review' ? 'Cancel review' : `Cancel ${job.state} job`}</button>}
               {job.state === 'awaiting_review' && <button className="primary" type="button" onClick={() => setReviewId(job.id)}>Review highlights before rendering</button>}
+              {['failed', 'cancelled'].includes(job.state) && <button className="secondary" type="button" onClick={() => void act(job.id, 'resume')}>{job.checkpoint?.has_checkpoint ? `Resume from ${job.checkpoint.next_stage_label}` : 'Resume / retry job'}</button>}
               {job.state === 'interrupted' && <button className="secondary" type="button" onClick={() => void act(job.id, 'resolve')}>Resume queue after checking worker</button>}
               <JobLog jobId={job.id} live={live} />
             </article>

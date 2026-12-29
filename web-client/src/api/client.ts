@@ -91,6 +91,7 @@ export const api = {
   }) => request<{ id: string }>('/api/manual-clips', payload),
   cancelJob: (id: string) => request<{ ok: true }>(`/api/jobs/${id}/cancel`, {}),
   resolveJob: (id: string) => request<{ ok: true }>(`/api/jobs/${id}/resolve`, {}),
+  resumeJob: (id: string) => request<Record<string, unknown>>(`/api/jobs/${id}/resume`, {}),
   jobLog: (id: string, signal?: AbortSignal) => request<{ log: string }>(`/api/jobs/${id}/log`, undefined, signal),
   review: (id: string) => request<HighlightReview>(`/api/jobs/${id}/review`),
   approveReview: (
@@ -165,6 +166,85 @@ export const api = {
     request<AnalyticsLearningStatus>('/api/analytics-learning', { action }),
   montage: (config: MontageConfig) => request<{ id: string }>('/api/montage', config),
   suggestMontage: (config: MontageConfig) => request<{ clips: string[] }>('/api/montage/suggest', config),
+  brandKit: () => request<{
+    brand_kit: Record<string, unknown>
+    caption_presets: Array<{ id: string; label: string; font: string }>
+    layout_modes: string[]
+    watermark_positions: string[]
+  }>('/api/brand-kit'),
+  saveBrandKit: (kit: Record<string, unknown>) => request<{ brand_kit: Record<string, unknown> }>('/api/brand-kit', kit),
+  steamTrends: (hours = 72) => request<{
+    generated_at: string
+    source: string
+    window_hours: number
+    top_games: Array<{ appid: string; title: string; rank: number; ccu: number; url: string; patch_news: Array<{ title: string; published: string; summary: string; url: string }> }>
+    breakout_games: Array<{ appid: string; title: string; rank: number; rank_jump: number; ccu: number; url: string; patch_news: Array<{ title: string; published: string; summary: string; url: string }> }>
+    warnings: string[]
+    method: string
+  }>('/api/steam-trends', { hours }),
+  enqueueLongform: (payload: { game: string; chapter_count: number; b_roll: string[]; music?: string; captions: boolean }) =>
+    request<{ id: string }>('/api/longform', payload),
+  enqueueFlywheel: (videoId: string, payload: { max_shorts: number; captions: boolean }) =>
+    request<{ id: string }>(`/api/videos/${videoId}/flywheel`, payload),
+  enqueueDebate: (payload: { game: string; mode: 'debate' | 'myth-vs-fact'; topic_hint?: string; b_roll: string[] }) =>
+    request<{ id: string }>('/api/debate', payload),
+  previewVisualCard: (spec: Record<string, unknown>) =>
+    request<{ path: string; file_name: string; orientation: string; data_url: string }>('/api/visual-cards/preview', spec),
+  jumpCutVideo: (videoId: string, payload: { dry_run: boolean; min_silence_sec?: number; noise_db?: number }) =>
+    request<{
+      original_duration_sec: number
+      trimmed_duration_sec: number
+      dead_air_seconds: number
+      removable_seconds: number
+      silence_ratio_percent: number
+      segment_count: number
+      estimated_cuts_per_min: number
+      trimmed: boolean
+      video_id?: string
+    }>(`/api/videos/${videoId}/jump-cut`, payload),
+  mineComments: (video: string, maxResults = 40) =>
+    request<{
+      video_id: string
+      video_url: string
+      total_scanned: number
+      ideas: Array<{
+        comment_id: string
+        author: string
+        text: string
+        likes: number
+        replies: number
+        opportunity_score: number
+        is_question: boolean
+        reasons: string[]
+        suggested_hook: string
+      }>
+    }>('/api/comments/mine', { video, max_results: maxResults }),
+  enqueueReplyShort: (payload: { game: string; author: string; comment_text: string; likes?: number; b_roll: string[] }) =>
+    request<{ id: string }>('/api/comments/reply-short', payload),
+  videoGrowthPack: (videoId: string) =>
+    request<{
+      title: string
+      game: string
+      format: string
+      is_short: boolean
+      title_variants: Array<{ id: string; angle: string; title: string; char_count: number; mobile_limit: number; mobile_preview: string; truncates_on_mobile: boolean }>
+      chapters: Array<{ timestamp: string; start_sec: number; title: string }>
+      chapters_text: string
+      pinned_comments: Array<{ style: string; text: string }>
+      community_poll: { question: string; options: string[] }
+      tags: string[]
+      seo_description: string
+    }>(`/api/videos/${videoId}/growth-pack`),
+  videoPreflight: (videoId: string) =>
+    request<{
+      status: 'pass' | 'warn' | 'block'
+      ready_to_publish: boolean
+      findings: Array<{ severity: string; category: string; message: string; matches: string[] }>
+      passed_checks: string[]
+      caveat: string
+    }>(`/api/videos/${videoId}/preflight`),
+  quickClipWatchedFile: (payload: { path: string; enqueue: boolean; game?: string }) =>
+    request<{ settings: Settings; ids: string[] }>('/api/watch-folders/quick-clip', payload),
 }
 
 export const assetUrl = {

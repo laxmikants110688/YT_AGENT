@@ -36,6 +36,18 @@ export interface Settings {
   scan_depth: 'quick' | 'full'
   auto_story_plan: boolean
   auto_retry: boolean
+  jump_cut?: boolean
+}
+
+export interface JobCheckpointSummary {
+  has_checkpoint: boolean
+  completed_stages: string[]
+  last_completed_stage: string | null
+  next_stage: string | null
+  next_stage_label: string
+  failed_stage: string | null
+  last_error: string
+  updated_at: string | null
 }
 
 export interface Job {
@@ -50,6 +62,7 @@ export interface Job {
   step_remaining_seconds?: number
   typical_seconds?: number
   typical_samples?: number
+  checkpoint?: JobCheckpointSummary
 }
 
 export interface ManifestSource {

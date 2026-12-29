@@ -20,6 +20,8 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 from story_structure import STRUCTURES
+import brand_kit
+import job_checkpoints
 import job_process
 from review_validation import example_for_clip, validate_approval
 
@@ -44,7 +46,7 @@ DEFAULTS = {
     "visual_analysis": "off", "cloud_frame_consent": False, "semantic_discovery": False,
     "review_highlights": False, "motion_discovery": False, "visual_candidate_limit": 2,
     "sequence_analysis": False, "full_video_scan": False, "scan_depth": "quick", "auto_story_plan": False,
-    "auto_retry": True,
+    "auto_retry": True, "jump_cut": False,
 }
 
 
@@ -141,7 +143,7 @@ def validate_settings(value):
         raise ValueError("clip_duration must be between 15 and 180 seconds.")
     if type(settings["visual_candidate_limit"]) is not int or not 1 <= settings["visual_candidate_limit"] <= 8:
         raise ValueError("visual_candidate_limit must be between 1 and 8.")
-    for key in ("captions", "cloud_consent", "narration_consent", "use_feedback_examples", "use_taste_model", "use_analytics_model", "cloud_frame_consent", "semantic_discovery", "review_highlights", "motion_discovery", "sequence_analysis", "full_video_scan", "auto_story_plan", "auto_retry"):
+    for key in ("captions", "cloud_consent", "narration_consent", "use_feedback_examples", "use_taste_model", "use_analytics_model", "cloud_frame_consent", "semantic_discovery", "review_highlights", "motion_discovery", "sequence_analysis", "full_video_scan", "auto_story_plan", "auto_retry", "jump_cut"):
         if type(settings[key]) is not bool:
             raise ValueError(f"{key} must be true or false.")
     if (settings["selector"] != "ollama" or settings["tts_provider"] == "elevenlabs") and not settings["cloud_consent"]:
@@ -225,6 +227,7 @@ class Dashboard:
                 if column not in job_columns:
                     self.db.execute(f"ALTER TABLE jobs ADD COLUMN {column} REAL")
         self._backfill_run_seconds()
+        self.brand_kit_store = brand_kit.BrandKitStore(database)
         self.step_marks = {}
         self.scheduler = None
         if start_workers:
@@ -264,6 +267,7 @@ class Dashboard:
         if self.scheduler:
             self.scheduler.join(timeout=3)
         with self.lock:
+            self.brand_kit_store.close()
             self.db.close()
 
     def settings(self):
@@ -546,6 +550,7 @@ class Dashboard:
                 remaining = self._step_remaining(job["id"], self.log(job["id"]))
                 if remaining is not None:
                     job["step_remaining_seconds"] = remaining
+            job["checkpoint"] = job_checkpoints.JobCheckpoint(JOBS_DIR / job["id"], job["kind"]).summary()
             result.append(job)
         return result
 
@@ -677,6 +682,278 @@ class Dashboard:
                 raise ValueError("Only interrupted jobs can be resolved.")
         self.wake.set()
 
+    def resume_job(self, job_id):
+        if not isinstance(job_id, str) or not re.fullmatch(r"[0-9a-f]{32}", job_id):
+            raise ValueError("Invalid job ID.")
+        with self.lock, self.db:
+            row = self.db.execute("SELECT kind, state FROM jobs WHERE id=?", (job_id,)).fetchone()
+            if not row or row["state"] not in ("failed", "cancelled", "interrupted"):
+                raise ValueError("Only failed, cancelled, or interrupted jobs can be resumed.")
+            summary = job_checkpoints.JobCheckpoint(JOBS_DIR / job_id, row["kind"]).summary()
+            next_label = summary.get("next_stage_label") or "next stage"
+            self.db.execute(
+                "UPDATE jobs SET state='queued', detail=? WHERE id=?",
+                (f"Resuming from checkpoint ({next_label}).", job_id),
+            )
+        self.wake.set()
+        return summary
+
+    def brand_kit(self):
+        with self.lock:
+            return {
+                "brand_kit": self.brand_kit_store.get(),
+                "caption_presets": [
+                    {"id": key, "label": val["label"], "font": val["font"]}
+                    for key, val in brand_kit.CAPTION_PRESETS.items()
+                ],
+                "layout_modes": list(brand_kit.LAYOUT_MODES),
+                "watermark_positions": list(brand_kit.WATERMARK_POSITIONS),
+            }
+
+    def save_brand_kit(self, data):
+        with self.lock:
+            saved = self.brand_kit_store.save(data)
+        return {"brand_kit": saved}
+
+    def steam_trends(self, hours=72):
+        import game_recommendations
+
+        return game_recommendations.steam_breakouts(hours=hours)
+
+    def enqueue_longform(self, data):
+        if not isinstance(data, dict):
+            raise ValueError("Long-form request must be an object.")
+        settings = self.settings()
+        game = str(data.get("game") or settings.get("game") or "").strip()
+        if not game:
+            raise ValueError("Enter a game or topic name for Long-Form Studio.")
+        chapter_count = int(data.get("chapter_count", 5))
+        if not 3 <= chapter_count <= 8:
+            raise ValueError("chapter_count must be between 3 and 8.")
+        b_roll_ids = data.get("b_roll") if isinstance(data.get("b_roll"), list) else []
+        b_roll_paths = [str(video_path(item)) for item in b_roll_ids]
+        music = str(data.get("music") or "").strip()
+        if music:
+            music_path = Path(music)
+            if not music_path.is_absolute() or not music_path.is_file():
+                raise ValueError("Background music must be an existing absolute file path.")
+            music = str(music_path.resolve())
+        config = {
+            "game": game,
+            "chapter_count": chapter_count,
+            "selector": settings["selector"],
+            "tts_provider": settings["tts_provider"],
+            "b_roll": b_roll_paths,
+            "music": music,
+            "captions": bool(data.get("captions", True)),
+            "brand_kit": self.brand_kit_store.get(),
+        }
+        job_id = uuid.uuid4().hex
+        with self.lock, self.db:
+            self.db.execute(
+                "INSERT INTO jobs (id,kind,state,settings,dependency,created,detail) VALUES (?,?,?,?,?,?,?)",
+                (job_id, "longform", "queued", json.dumps({**settings, "game": game, "longform": config}),
+                 None, utc_now(), f"Queued {chapter_count}-chapter 16:9 Long-Form Studio video."),
+            )
+        self.wake.set()
+        return job_id
+
+    def enqueue_flywheel(self, identifier, data=None):
+        path = video_path(identifier)
+        payload = data if isinstance(data, dict) else {}
+        max_shorts = int(payload.get("max_shorts", 5))
+        if not 1 <= max_shorts <= 5:
+            raise ValueError("max_shorts must be between 1 and 5.")
+        settings = self.settings()
+        config = {
+            "video_path": str(path),
+            "max_shorts": max_shorts,
+            "captions": bool(payload.get("captions", True)),
+            "brand_kit": self.brand_kit_store.get(),
+        }
+        job_id = uuid.uuid4().hex
+        with self.lock, self.db:
+            self.db.execute(
+                "INSERT INTO jobs (id,kind,state,settings,dependency,created,detail) VALUES (?,?,?,?,?,?,?)",
+                (job_id, "flywheel", "queued", json.dumps({**settings, "flywheel": config}),
+                 None, utc_now(), f"Queued 1-to-{max_shorts} Long-Form -> Shorts Flywheel."),
+            )
+        self.wake.set()
+        return job_id
+
+    def enqueue_debate(self, data):
+        if not isinstance(data, dict):
+            raise ValueError("Debate request must be an object.")
+        settings = self.settings()
+        game = str(data.get("game") or settings.get("game") or "").strip()
+        mode = str(data.get("mode") or "debate").strip().lower()
+        if mode not in ("debate", "myth-vs-fact"):
+            raise ValueError("Mode must be 'debate' or 'myth-vs-fact'.")
+        if not game:
+            raise ValueError("Enter a game name for 2-voice debate mode.")
+        b_roll_ids = data.get("b_roll") if isinstance(data.get("b_roll"), list) else settings.get("b_roll", [])
+        b_roll_paths = [str(video_path(item)) for item in b_roll_ids]
+        if not b_roll_paths:
+            raise ValueError("Select at least one B-roll library video for 2-voice debate mode.")
+        config = {
+            "game": game,
+            "mode": mode,
+            "topic_hint": str(data.get("topic_hint") or "").strip()[:160],
+            "selector": settings["selector"],
+            "b_roll": b_roll_paths,
+            "brand_kit": self.brand_kit_store.get(),
+        }
+        job_id = uuid.uuid4().hex
+        with self.lock, self.db:
+            self.db.execute(
+                "INSERT INTO jobs (id,kind,state,settings,dependency,created,detail) VALUES (?,?,?,?,?,?,?)",
+                (job_id, mode, "queued", json.dumps({**settings, "game": game, "debate": config}),
+                 None, utc_now(), f"Queued 2-voice {mode} Short for {game}."),
+            )
+        self.wake.set()
+        return job_id
+
+    def preview_visual_card(self, data):
+        import visual_cards
+
+        if not isinstance(data, dict):
+            raise ValueError("Visual card request must be an object.")
+        orientation = str(data.get("orientation") or "vertical").strip().lower()
+        canvas_size = (1920, 1080) if orientation == "horizontal" else (1080, 1920)
+        preview_dir = WEB_DIR / "card_previews"
+        preview_dir.mkdir(parents=True, exist_ok=True)
+        out_path = preview_dir / f"card_{uuid.uuid4().hex[:10]}.png"
+        visual_cards.render_card_from_spec(
+            out_path, data, canvas_size=canvas_size, kit=self.brand_kit_store.get()
+        )
+        encoded = base64.b64encode(out_path.read_bytes()).decode("ascii")
+        return {
+            "path": str(out_path),
+            "file_name": out_path.name,
+            "orientation": orientation,
+            "data_url": f"data:image/png;base64,{encoded}",
+        }
+
+    def jump_cut_video(self, identifier, data=None):
+        import jump_cut
+        import shorts_agent
+
+        path = video_path(identifier)
+        payload = data if isinstance(data, dict) else {}
+        dry_run = bool(payload.get("dry_run", True))
+        min_silence = float(payload.get("min_silence_sec", 0.7))
+        noise_db = float(payload.get("noise_db", -32.0))
+        if dry_run:
+            duration = shorts_agent.get_video_duration(path)
+            silences = jump_cut.detect_silences(path, noise_db=noise_db, min_silence_sec=min_silence)
+            return {**jump_cut.analyze_pacing(duration, silences), "trimmed": False, "dry_run": True}
+        out_dir = OUTPUT / "shorts_ready"
+        out_dir.mkdir(parents=True, exist_ok=True)
+        out_path = out_dir / f"{path.stem}_jumpcut_{uuid.uuid4().hex[:6]}.mp4"
+        result = jump_cut.apply_jump_cut(path, out_path, noise_db=noise_db, min_silence_sec=min_silence)
+        if result.get("trimmed") and out_path.is_file():
+            manifest = read_manifest(path)
+            manifest["jump_cut_pacing"] = result
+            manifest["title"] = f"{(manifest.get('clip') or {}).get('raw_title') or manifest.get('title') or path.stem} (Jump-Cut)"
+            shorts_agent._atomic_write_text(
+                out_path.with_suffix(".sources.json"),
+                json.dumps(manifest, ensure_ascii=False, indent=2),
+            )
+            result["video_id"] = video_id(out_path)
+        return result
+
+    def mine_comments(self, data):
+        import comment_miner
+
+        if not isinstance(data, dict) or not isinstance(data.get("video"), str):
+            raise ValueError("Provide a YouTube video URL or video ID to mine comments.")
+        return comment_miner.mine_video_comments(
+            data["video"],
+            max_results=int(data.get("max_results", 40)),
+        )
+
+    def enqueue_reply_short(self, data):
+        if not isinstance(data, dict):
+            raise ValueError("Reply Short request must be an object.")
+        settings = self.settings()
+        comment_text = str(data.get("comment_text") or "").strip()
+        author = str(data.get("author") or "@viewer").strip()
+        if not comment_text:
+            raise ValueError("Comment text is required for a Reply Short.")
+        b_roll_ids = data.get("b_roll") if isinstance(data.get("b_roll"), list) else settings.get("b_roll", [])
+        b_roll_paths = [str(video_path(item)) for item in b_roll_ids]
+        if not b_roll_paths:
+            raise ValueError("Select at least one B-roll clip from the library for the Reply Short.")
+        game = str(data.get("game") or settings.get("game") or "Gaming").strip()
+        config = {
+            "game": game,
+            "author": author,
+            "comment_text": comment_text,
+            "likes": int(data.get("likes") or 0),
+            "selector": settings["selector"],
+            "tts_provider": settings["tts_provider"],
+            "b_roll": b_roll_paths,
+            "brand_kit": self.brand_kit_store.get(),
+        }
+        job_id = uuid.uuid4().hex
+        with self.lock, self.db:
+            self.db.execute(
+                "INSERT INTO jobs (id,kind,state,settings,dependency,created,detail) VALUES (?,?,?,?,?,?,?)",
+                (job_id, "reply-short", "queued", json.dumps({**settings, "game": game, "reply_short": config}),
+                 None, utc_now(), f"Queued Reply Short answering {author}."),
+            )
+        self.wake.set()
+        return job_id
+
+    def video_growth_pack(self, identifier):
+        import growth_pack
+        import shorts_agent
+
+        path = video_path(identifier)
+        manifest = read_manifest(path)
+        try:
+            dur = shorts_agent.get_video_duration(path)
+        except Exception:
+            dur = None
+        return growth_pack.build_growth_pack(
+            manifest,
+            video_name=path.name,
+            duration_sec=dur,
+            kit=self.brand_kit_store.get(),
+        )
+
+    def video_preflight(self, identifier, title="", description=""):
+        import preflight_guard
+
+        path = video_path(identifier)
+        manifest = read_manifest(path)
+        return preflight_guard.inspect_preflight(
+            manifest,
+            title=title,
+            description=description,
+            kit=self.brand_kit_store.get(),
+        )
+
+    def quick_clip_watched_file(self, data):
+        if not isinstance(data, dict) or not isinstance(data.get("path"), str):
+            raise ValueError("Provide a watched recording path.")
+        source = Path(data["path"].strip())
+        if not source.is_absolute() or not source.is_file():
+            raise ValueError("Watched recording file does not exist.")
+        current = self.settings()
+        updated = validate_settings({
+            **current,
+            "source": str(source.resolve()),
+            "game": str(data.get("game") or current.get("game") or "").strip(),
+            "formats": ["highlights"],
+            "review_highlights": bool(data.get("review_highlights", True)),
+            "captions": bool(data.get("captions", True)),
+        })
+        if data.get("enqueue"):
+            self.save_settings(updated)
+            return {"settings": updated, "ids": self.enqueue()}
+        return {"settings": self.save_settings(updated), "ids": []}
+
     def log(self, job_id):
         if not isinstance(job_id, str) or len(job_id) != 32 or any(c not in "0123456789abcdef" for c in job_id):
             raise ValueError("Invalid job ID.")
@@ -786,8 +1063,8 @@ class Dashboard:
                 limit = self.settings()["concurrency"]
                 running = self.db.execute("SELECT kind,settings FROM jobs WHERE state IN ('running','cancelling')").fetchall()
                 active_games = {
-                    json.loads(row["settings"])["game"].casefold()
-                    for row in running if row["kind"] not in ("highlights", "cinematic")
+                    json.loads(row["settings"]).get("game", "").casefold()
+                    for row in running if row["kind"] not in ("highlights", "cinematic", "longform", "flywheel", "debate", "myth-vs-fact", "reply-short")
                 }
                 for row in queued:
                     if len(running) >= limit:
@@ -802,14 +1079,14 @@ class Dashboard:
                             continue
                         if parent["state"] != "completed":
                             continue
-                    game = settings["game"].casefold()
-                    if row["kind"] not in ("highlights", "cinematic") and game in active_games:
+                    game = settings.get("game", "").casefold()
+                    if row["kind"] not in ("highlights", "cinematic", "longform", "flywheel", "debate", "myth-vs-fact", "reply-short") and game in active_games:
                         continue
                     with self.db:
                         self.db.execute("UPDATE jobs SET state='running', started=? WHERE id=?",
                                         (time.time(), row["id"]))
                     running.append(row)
-                    if row["kind"] not in ("highlights", "cinematic"):
+                    if row["kind"] not in ("highlights", "cinematic", "longform", "flywheel", "debate", "myth-vs-fact", "reply-short"):
                         active_games.add(game)
                     threading.Thread(target=self._run_job, args=(dict(row),), daemon=True).start()
             self.wake.wait(1)
@@ -834,12 +1111,33 @@ class Dashboard:
                 config_path = job_dir / "montage_config.json"
                 config_path.write_text(json.dumps(settings["montage"], ensure_ascii=False), encoding="utf-8")
                 command = [sys.executable, "-u", str(ROOT / "cinematic_edit.py"), "--config", str(config_path)]
+            elif job["kind"] == "longform":
+                config_path = job_dir / "longform_config.json"
+                config_path.write_text(json.dumps(settings["longform"], ensure_ascii=False), encoding="utf-8")
+                command = [sys.executable, "-u", str(ROOT / "longform_studio.py"), "longform", "--config", str(config_path)]
+            elif job["kind"] == "flywheel":
+                config_path = job_dir / "flywheel_config.json"
+                config_path.write_text(json.dumps(settings["flywheel"], ensure_ascii=False), encoding="utf-8")
+                command = [sys.executable, "-u", str(ROOT / "longform_studio.py"), "flywheel", "--config", str(config_path)]
+            elif job["kind"] in ("debate", "myth-vs-fact"):
+                config_path = job_dir / "debate_config.json"
+                config_path.write_text(json.dumps(settings["debate"], ensure_ascii=False), encoding="utf-8")
+                command = [sys.executable, "-u", str(ROOT / "debate_studio.py"), "--config", str(config_path)]
+            elif job["kind"] == "reply-short":
+                config_path = job_dir / "reply_config.json"
+                config_path.write_text(json.dumps(settings["reply_short"], ensure_ascii=False), encoding="utf-8")
+                command = [sys.executable, "-u", str(ROOT / "comment_miner.py"), "--config", str(config_path)]
             elif job["kind"] == "highlights":
                 command += ["--source", settings["source"], "--max-clips", str(settings["max_clips"])]
                 if manual_config:
                     command += ["--manual-clips", str(manual_config)]
                 if settings["game"]:
                     command += ["--game", settings["game"]]
+                kit_path = job_dir / "brand_kit.json"
+                kit_path.write_text(json.dumps(self.brand_kit_store.get(), ensure_ascii=False), encoding="utf-8")
+                command += ["--brand-kit-file", str(kit_path)]
+                if settings.get("jump_cut"):
+                    command.append("--jump-cut")
                 review_path = job_dir / "highlight_review.json"
                 if settings.get("review_highlights") and not manual_config:
                     if review_path.exists() and json.loads(review_path.read_text(encoding="utf-8")).get("approved_ids"):
@@ -1756,6 +2054,8 @@ class Handler(BaseHTTPRequestHandler):
                 self._send(200, guide.read_bytes(), "image/gif")
             elif path == "/api/settings":
                 self._send(200, self.server.dashboard.settings())
+            elif path == "/api/brand-kit":
+                self._send(200, self.server.dashboard.brand_kit())
             elif path == "/api/system-status":
                 self._send(200, self.server.dashboard.system_status())
             elif path == "/api/watch-folders":
@@ -1817,6 +2117,10 @@ class Handler(BaseHTTPRequestHandler):
                 self._send(200, self.server.dashboard.highlight_review(path.split("/")[3]))
             elif path.startswith("/api/jobs/") and path.endswith("/review-source"):
                 self._send_video(self.server.dashboard.highlight_review_source(path.split("/")[3]))
+            elif path.startswith("/api/videos/") and path.endswith("/growth-pack"):
+                self._send(200, self.server.dashboard.video_growth_pack(path.split("/")[3]))
+            elif path.startswith("/api/videos/") and path.endswith("/preflight"):
+                self._send(200, self.server.dashboard.video_preflight(path.split("/")[3]))
             elif path.startswith("/api/videos/") and path.endswith("/file"):
                 self._send_video(video_path(path.split("/")[3]))
             else:
@@ -1899,6 +2203,34 @@ class Handler(BaseHTTPRequestHandler):
             path = urlsplit(self.path).path
             if path == "/api/settings":
                 result = self.server.dashboard.save_settings(data)
+            elif path == "/api/brand-kit":
+                result = self.server.dashboard.save_brand_kit(data)
+            elif path == "/api/steam-trends":
+                result = self.server.dashboard.steam_trends(hours=int(data.get("hours", 72)))
+            elif path == "/api/longform":
+                result = {"id": self.server.dashboard.enqueue_longform(data)}
+            elif path.startswith("/api/videos/") and path.endswith("/flywheel"):
+                result = {"id": self.server.dashboard.enqueue_flywheel(path.split("/")[3], data)}
+            elif path == "/api/debate":
+                result = {"id": self.server.dashboard.enqueue_debate(data)}
+            elif path == "/api/visual-cards/preview":
+                result = self.server.dashboard.preview_visual_card(data)
+            elif path.startswith("/api/videos/") and path.endswith("/jump-cut"):
+                result = self.server.dashboard.jump_cut_video(path.split("/")[3], data)
+            elif path == "/api/comments/mine":
+                result = self.server.dashboard.mine_comments(data)
+            elif path == "/api/comments/reply-short":
+                result = {"id": self.server.dashboard.enqueue_reply_short(data)}
+            elif path.startswith("/api/videos/") and path.endswith("/preflight"):
+                result = self.server.dashboard.video_preflight(
+                    path.split("/")[3],
+                    title=str(data.get("title") or ""),
+                    description=str(data.get("description") or ""),
+                )
+            elif path == "/api/watch-folders/quick-clip":
+                result = self.server.dashboard.quick_clip_watched_file(data)
+            elif path.startswith("/api/jobs/") and path.endswith("/resume"):
+                result = self.server.dashboard.resume_job(path.split("/")[3])
             elif path == "/api/source/pick":
                 result = self.server.dashboard.pick_source_file()
             elif path == "/api/storage/cleanup":

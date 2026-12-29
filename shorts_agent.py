@@ -2997,6 +2997,7 @@ def build_playbook_ass(
     font_family: str,
     split: float | None = None,
     include_playbook_overlays: bool = True,
+    caption_preset: str | None = None,
 ):
     """
     Generates an Advanced SubStation Alpha (.ass) overlay on 1080x1920 containing:
@@ -3004,6 +3005,18 @@ def build_playbook_ass(
     2. MrBeast-style animated captions positioned JUST BELOW CENTER (Playbook §6.5)
     3. ~40s Custom Animated CTA Bumper (Like + Sub + Comment) (Playbook §6.3 & §6.8)
     """
+    import brand_kit
+
+    preset = brand_kit.CAPTION_PRESETS.get(caption_preset or "")
+    cap_font = preset["font"] if preset else font_family
+    cap_size = preset["size"] if preset else 78
+    cap_primary = preset["primary"] if preset else "&H00FFFFFF"
+    cap_active = preset["active"] if preset else "&H0000FFFF"
+    cap_outline = preset["outline"] if preset else "&H00000000"
+    cap_outline_w = preset["outline_width"] if preset else 6
+    cap_shadow = preset["shadow"] if preset else 3
+    cap_scale = preset["pop_scale"] if preset else 118
+
     clip_dur = clip.end_sec - clip.start_sec
     cta_start = min(40.0, max(30.0, clip_dur - 8.0))
     cta_end = min(clip_dur - 0.5, cta_start + 4.5)
@@ -3016,7 +3029,7 @@ PlayResY: 1920
 
 [V4+ Styles]
 Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
-Style: Caption,{font_family},78,&H00FFFFFF,&H0000FFFF,&H00000000,&H90000000,-1,0,0,0,100,100,1,0,1,6,3,2,55,55,640,1
+Style: Caption,{cap_font},{cap_size},{cap_primary},{cap_active},{cap_outline},&H90000000,-1,0,0,0,100,100,1,0,1,{cap_outline_w},{cap_shadow},2,55,55,640,1
 Style: HookBanner,{font_family},74,&H0000FFFF,&H00FFFFFF,&H00000000,&HC0000000,-1,0,0,0,100,100,1,0,3,14,0,8,50,50,240,1
 Style: Pointer,{font_family},64,&H002222FF,&H00FFFFFF,&H00000000,&H00000000,-1,0,0,0,100,100,0,0,1,5,2,8,50,50,410,1
 Style: MidCTA,{font_family},60,&H00FFFFFF,&H0000FFFF,&H00141414,&HD8101010,-1,0,0,0,100,100,1,0,3,16,0,2,40,40,360,1
@@ -3069,9 +3082,9 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
             tokens = []
             for j, tok in enumerate(chunk):
                 if j == active_idx:
-                    # Pop-in scale + electric yellow highlight on active spoken word
+                    # Pop-in scale + active highlight on spoken word
                     tokens.append(
-                        f"{{\\c&H0000FFFF&\\fscx118\\fscy118\\t(0,70,\\fscx100\\fscy100)}}{tok['word']}{{\\c&H00FFFFFF&}}"
+                        f"{{\\c{cap_active}&\\fscx{cap_scale}\\fscy{cap_scale}\\t(0,70,\\fscx100\\fscy100)}}{tok['word']}{{\\c{cap_primary}&}}"
                     )
                 else:
                     tokens.append(tok["word"])
@@ -3109,6 +3122,8 @@ def render_vertical_short(
     cta_sfx: Path,
     include_captions: bool = False,
     result_first_at: float | None = None,
+    brand_kit_data: dict | None = None,
+    apply_jump_cut: bool = False,
 ) -> Path:
     duration = round(clip.end_sec - clip.start_sec, 3)
     if result_first_at is not None and (
@@ -3158,6 +3173,7 @@ def render_vertical_short(
                 font_family,
                 split=split,
                 include_playbook_overlays=False,
+                caption_preset=(brand_kit_data or {}).get("caption_preset"),
             )
             escaped_caption_path = (
                 caption_path.resolve().as_posix().replace("\\", "/")
@@ -3219,17 +3235,34 @@ def render_vertical_short(
     caption_chain = ";".join(caption_filters)
     if caption_chain:
         caption_chain += ";"
+    src_video_label = "[storyvideo]" if split is not None else "[0:v]"
+    if brand_kit_data is not None:
+        import brand_kit
+
+        layout_chain = brand_kit.build_vertical_layout_filter(src_video_label, brand_kit_data)
+        wm_expr = brand_kit.watermark_overlay_expression(brand_kit_data.get("watermark_position", "drift"))
+    else:
+        layout_chain = (
+            f"{src_video_label}split=2[bg_raw][fg_raw];"
+            "[bg_raw]scale=270:480:force_original_aspect_ratio=increase,crop=270:480,"
+            "boxblur=6:1,scale=1080:1920:flags=bilinear,eq=brightness=-0.16[bg];"
+            "[fg_raw]scale=1240:-2,crop=1080:ih:(iw-1080)/2:0[fg];"
+            "[bg][fg]overlay=0:(H-h)/2[canvas];"
+        )
+        wm_expr = (
+            "x='W*0.12+(W*0.52)*(0.5+0.5*sin(t*0.45))':"
+            "y='H*0.22+(H*0.48)*(0.5+0.5*cos(t*0.33))'"
+        )
+    wm_chain = (
+        f"[cta][4:v]overlay={wm_expr}:shortest=1[watermark];"
+        if wm_expr is not None
+        else "[cta]null[watermark];"
+    )
     filter_complex = (
         video_prefix + audio_prefix
-        + ("[storyvideo]" if split is not None else "[0:v]") + "split=2[bg_raw][fg_raw];"
-        "[bg_raw]scale=270:480:force_original_aspect_ratio=increase,crop=270:480,"
-        "boxblur=6:1,scale=1080:1920:flags=bilinear,eq=brightness=-0.16[bg];"
-        "[fg_raw]scale=1240:-2,crop=1080:ih:(iw-1080)/2:0[fg];"
-        "[bg][fg]overlay=0:(H-h)/2[canvas];"
-        f"[canvas][3:v]overlay=0:0:shortest=1:enable='between(t,{cta_delay_ms / 1000:.3f},{min(duration, cta_delay_ms / 1000 + 4.5):.3f})'[cta];"
-        "[cta][4:v]overlay="
-        "x='W*0.12+(W*0.52)*(0.5+0.5*sin(t*0.45))':"
-        "y='H*0.22+(H*0.48)*(0.5+0.5*cos(t*0.33))':shortest=1[watermark];"
+        + layout_chain
+        + f"[canvas][3:v]overlay=0:0:shortest=1:enable='between(t,{cta_delay_ms / 1000:.3f},{min(duration, cta_delay_ms / 1000 + 4.5):.3f})'[cta];"
+        + wm_chain
         + caption_chain
         + f"[{previous}]format=yuv420p[vout];"
         "[1:a]adelay=50|50,volume=0.85[sfx1];"
@@ -3266,6 +3299,16 @@ def render_vertical_short(
             raise RuntimeError(f"FFmpeg did not create a valid rendered file: {temp_mp4}")
         validate_short_export(temp_mp4, duration)
         temp_mp4.replace(out_mp4)
+        if apply_jump_cut:
+            import jump_cut as jump_cut_mod
+
+            trimmed_tmp = out_mp4.with_name(f"{out_mp4.stem}_jc.mp4")
+            try:
+                res = jump_cut_mod.apply_jump_cut(out_mp4, trimmed_tmp)
+                if res.get("trimmed") and trimmed_tmp.is_file():
+                    trimmed_tmp.replace(out_mp4)
+            finally:
+                trimmed_tmp.unlink(missing_ok=True)
     finally:
         temp_mp4.unlink(missing_ok=True)
         if caption_file is not None:
@@ -3825,6 +3868,10 @@ def run_game_explainer(args, selector: str) -> None:
     audio_extension = ".wav" if tts_provider == "kokoro" else ".mp3"
     audio_path = OUTPUT_DIR / f".game_voice_{uuid.uuid4().hex}{audio_extension}"
     try:
+        if tts_provider == "kokoro" and selector == "ollama":
+            import ollama_server
+
+            ollama_server.unload_all_models()
         if tts_provider == "kokoro":
             print(
                 f"\n[Voice] Generating narration locally with Kokoro "
@@ -4219,6 +4266,16 @@ def main():
         help="Burn in word-by-word spoken captions (off by default)",
     )
     parser.add_argument(
+        "--jump-cut",
+        action="store_true",
+        help="Automatically trim silent dead air (>0.7s) with micro audio crossfades",
+    )
+    parser.add_argument(
+        "--brand-kit-file",
+        type=Path,
+        help=argparse.SUPPRESS,
+    )
+    parser.add_argument(
         "--collect-feedback",
         action="store_true",
         help="Review rendered clips and save local labels for a future training dataset",
@@ -4450,11 +4507,26 @@ def main():
         return
 
     plan.clips.sort(key=lambda c: c.virality_score, reverse=True)
+    kit_data = None
+    if getattr(args, "brand_kit_file", None) and args.brand_kit_file.is_file():
+        try:
+            kit_data = json.loads(args.brand_kit_file.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            kit_data = None
+    checkpoint = None
+    if WEB_JOB_DIR:
+        import job_checkpoints
+        checkpoint = job_checkpoints.JobCheckpoint(Path(WEB_JOB_DIR), "highlights")
+        checkpoint.mark_completed("script_or_select", {"source": str(source_video), "clip_count": len(plan.clips)})
     rendered_pairs = []
     for clip in plan.clips:
         example = example_for_clip(training_examples, clip.clip_id, clip.start_sec)
         story_edit = example.get("story_edit") if example else None
         render_options = {"result_first_at": story_edit["split_sec"]} if story_edit else {}
+        if kit_data is not None:
+            render_options["brand_kit_data"] = kit_data
+        if getattr(args, "jump_cut", False):
+            render_options["apply_jump_cut"] = True
         mp4_path = render_vertical_short(
             source_video,
             clip,
@@ -4485,6 +4557,9 @@ def main():
                 json.dumps(manifest, ensure_ascii=False, indent=2),
             )
         rendered_pairs.append((clip, mp4_path))
+    if checkpoint is not None and rendered_pairs:
+        checkpoint.mark_completed("render", {"videos": [str(p) for _, p in rendered_pairs]})
+        checkpoint.mark_completed("package", {"videos": [str(p) for _, p in rendered_pairs]})
 
     if args.collect_feedback and rendered_pairs:
         provider_models = {

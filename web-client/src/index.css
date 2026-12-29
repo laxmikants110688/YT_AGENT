@@ -255,4 +255,18 @@ dialog p { color: #b0c1cb; font-size: 12px; line-height: 1.5; }
   .live-tips-label { grid-column: 1 / -1; }
   .workflow-cards { grid-template-columns: 1fr; }
 }
+.tab-row { display: flex; flex-wrap: wrap; gap: 8px; }
+.variant-pills { display: flex; flex-wrap: wrap; gap: 6px; margin: 10px 0; }
+.mock-mobile-feed { border-radius: 14px; padding: 12px; display: grid; gap: 10px; max-width: 390px; margin: 10px 0; border: 1px solid rgba(148,163,184,0.35); }
+.feed-dark { background: #0f0f0f; color: #f8fafc; }
+.feed-light { background: #ffffff; color: #0f172a; }
+.mock-feed-card { border-radius: 10px; overflow: hidden; border: 1px solid rgba(148,163,184,0.25); }
+.mock-feed-card img { width: 100%; aspect-ratio: 16 / 9; object-fit: cover; display: block; background: #1e293b; }
+.mock-feed-meta { padding: 10px; display: grid; gap: 4px; }
+.competitor-card { opacity: 0.72; }
+.preflight-box { border-radius: 10px; padding: 10px 12px; margin: 10px 0; border: 1px solid rgba(148,163,184,0.3); }
+.preflight-pass { border-color: #22c55e; background: rgba(34,197,94,0.08); }
+.preflight-warn { border-color: #f59e0b; background: rgba(245,158,11,0.1); }
+.preflight-block { border-color: #ef4444; background: rgba(239,68,68,0.12); }
+.card-preview-img { max-width: 300px; width: 100%; border-radius: 12px; margin-top: 12px; border: 1px solid rgba(148,163,184,0.35); background: #0f172a; }
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { scroll-behavior: auto !important; } }

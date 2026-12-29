@@ -10,6 +10,7 @@ import { QueuePanel } from './components/QueuePanel'
 import { ResearchPanel } from './components/ResearchPanel'
 import { SystemPanel } from './components/SystemPanel'
 import { RoadmapToolsPanel } from './components/RoadmapToolsPanel'
+import { CreatorOSPanel } from './components/CreatorOSPanel'
 import { ManualClippingPanel } from './components/ManualClippingPanel'
 import { useWorkspacePolling } from './hooks/usePolling'
 
@@ -74,7 +75,7 @@ export default function App() {
       <a className="skip-link" href="#create">Skip to create</a>
       <header className="site-header"><div className="header-inner">
         <a className="brand" href="#top" aria-label="Shorts Studio home"><span className="brand-mark" aria-hidden="true">S</span><span>Shorts Studio<small>CREATOR WORKSPACE</small></span></a>
-        <nav aria-label="Studio sections"><a href="#research">Discover</a><a href="#manual-clipping">Manual clip</a><a href="#create">Create</a><a href="#queue">Queue</a><a href="#montage">Montage</a><a href="#library">Library</a><a href="#storage">Storage</a><a href="#how-to">How to</a></nav>
+        <nav aria-label="Studio sections"><a href="#research">Discover</a><a href="#creator-os">Creator OS</a><a href="#manual-clipping">Manual clip</a><a href="#create">Create</a><a href="#queue">Queue</a><a href="#montage">Montage</a><a href="#library">Library</a><a href="#storage">Storage</a><a href="#how-to">How to</a></nav>
         <span className="badge"><span className="status-dot" aria-hidden="true" />Local workspace</span>
       </div></header>
       <LiveTipsBanner jobs={jobs} videoCount={videos.length} />
@@ -97,6 +98,7 @@ export default function App() {
           <div className="analytics-actions"><span className="hint" role="status">{learning?.error || (learning ? `Analytics learning: ${learning.state}` : 'Analytics learning: status unavailable')}</span><button type="button" className="secondary" disabled={!learning || analyticsBusy} onClick={() => void toggleAnalytics()}>{analyticsBusy ? 'Updating...' : learning && ['starting', 'collecting', 'waiting', 'failed'].includes(learning.state) ? 'Disable analytics learning' : 'Enable analytics learning'}</button></div>
         </div>
         <LibraryPanel videos={videos} refresh={refresh} notify={notify} />
+        <CreatorOSPanel videos={videos} refresh={refresh} notify={notify} />
         <SystemPanel notify={notify} />
         <RoadmapToolsPanel videos={videos} notify={notify} />
         <HowToPanel />
