@@ -335,6 +335,46 @@ class StudioUpgradesUnitTests(unittest.TestCase):
                 finally:
                     dash.close()
 
+    def test_select_viral_clips_keeps_valid_non_overlapping_clips_under_50_percent_spread(self):
+        # Reproduces real failure: 1867s source with 2 valid region clips spanning 702s (<924s).
+        c1 = {
+            "clip_id": 1, "start_sec": 550.0, "end_sec": 608.0, "timeline_quartile": 2,
+            "intensity_z": 2.1, "event": "Audio peak", "event_sec": 552.0,
+            "speech_words_per_min": 90, "transcript": "Nice clutch play!", "proposal_type": "audio",
+        }
+        c2 = {
+            "clip_id": 2, "start_sec": 1252.0, "end_sec": 1310.0, "timeline_quartile": 3,
+            "intensity_z": 2.4, "event": "Audio peak", "event_sec": 1254.0,
+            "speech_words_per_min": 95, "transcript": "Boss defeated!", "proposal_type": "audio",
+        }
+
+        def make_plan(item):
+            return shorts_agent.ClipSelectionPlan(
+                detected_game_or_topic="Gaming",
+                clips=[shorts_agent.ShortClipCandidate(
+                    clip_id=item["clip_id"], start_sec=item["start_sec"], end_sec=item["end_sec"],
+                    virality_score=85, hook_banner_text="INSANE CLUTCH MOMENT",
+                    focal_pointer_label="WATCH", cta_overlay_text="LIKE - SUBSCRIBE - SHARE",
+                    raw_title="Clutch Play", two_emojis="🔥🎮",
+                    niche_tags=["Gaming", "Clutch", "Shorts"], reasoning="Strong hook and payoff.",
+                )],
+            )
+
+        with (
+            patch.object(shorts_agent, "_build_candidate_windows", return_value=[c1, c2]),
+            patch.object(shorts_agent, "_expand_highlight_candidates", side_effect=lambda cands, *_: cands),
+            patch.object(
+                shorts_agent, "_request_ollama_region_choice",
+                side_effect=[shorts_agent.RegionClipChoice(clip_id=1), shorts_agent.RegionClipChoice(clip_id=2)],
+            ),
+            patch.object(
+                shorts_agent, "_request_ollama_clip_plan",
+                side_effect=[make_plan(c1), make_plan(c2)],
+            ),
+        ):
+            plan = shorts_agent.select_viral_clips(1867.0, [], [], "", max_clips=2, selector="ollama")
+        self.assertEqual([c.start_sec for c in plan.clips], [550.0, 1252.0])
+
 
 if __name__ == "__main__":
     unittest.main()

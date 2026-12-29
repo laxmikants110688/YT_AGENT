@@ -2382,10 +2382,27 @@ def select_viral_clips(
     if not selected_clips and skipped_regions:
         print("[Selection] No candidate was selected; no Short will be rendered.")
         return plan
-    plan = _sanitize_clip_plan(
-        plan, total_duration, candidate_duration if skipped_regions else min_separation_sec,
-        max_clips, provider_name, not skipped_regions, clip_duration,
-    )
+    try:
+        plan = _sanitize_clip_plan(
+            plan, total_duration, candidate_duration if skipped_regions else min_separation_sec,
+            max_clips, provider_name, not skipped_regions, clip_duration,
+        )
+    except RuntimeError as exc:
+        msg = str(exc)
+        if any(
+            phrase in msg
+            for phrase in ("broad timeline coverage", "early and late", "four timeline quartiles")
+        ):
+            print(
+                f"[Selection] Note: {msg} Keeping the valid non-overlapping clips selected across timeline regions.",
+                flush=True,
+            )
+            plan = _sanitize_clip_plan(
+                plan, total_duration, candidate_duration,
+                max_clips, provider_name, False, clip_duration,
+            )
+        else:
+            raise
     if not plan.clips:
         raise RuntimeError(
             f"{provider_name} model '{provider_model}' did not return any valid clips; "

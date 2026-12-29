@@ -12,6 +12,9 @@ describe('Studio quick guide', () => {
       '/studio-workflow.gif',
     )
     expect(screen.getByRole('heading', { name: 'Thumbnail frame selector' })).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: '16:9 Long-Form Studio & 1-to-5 Flywheel' })).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: 'Channel Brand Kit ("Studio DNA")' })).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: 'Pre-Flight Safety & Copyright Guardrail' })).toBeInTheDocument()
     expect(screen.getByText(/Use Gaming Viral Radar/)).toBeInTheDocument()
   })
 })
