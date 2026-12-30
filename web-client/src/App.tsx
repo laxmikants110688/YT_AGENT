@@ -6,6 +6,7 @@ import { LibraryPanel } from './components/LibraryPanel'
 import { MontagePanel } from './components/MontagePanel'
 import { HowToPanel } from './components/HowToPanel'
 import { LiveTipsBanner } from './components/LiveTipsBanner'
+import { LangGraphPanel } from './components/LangGraphPanel'
 import { QueuePanel } from './components/QueuePanel'
 import { ResearchPanel } from './components/ResearchPanel'
 import { SystemPanel } from './components/SystemPanel'
@@ -23,8 +24,14 @@ export default function App() {
   const [analytics, setAnalytics] = useState<AnalyticsModelStatus | null>(null)
   const [learning, setLearning] = useState<AnalyticsLearningStatus | null>(null)
   const [analyticsBusy, setAnalyticsBusy] = useState(false)
+  const [selectedGraphJobId, setSelectedGraphJobId] = useState<string | null>(null)
   const notify = useCallback((message: string, isError = false) => {
     setNotice({ message, isError })
+  }, [])
+
+  const inspectJobLangGraph = useCallback((jobId: string) => {
+    setSelectedGraphJobId(jobId)
+    document.getElementById('langgraph')?.scrollIntoView({ behavior: 'smooth', block: 'start' })
   }, [])
 
   useEffect(() => {
@@ -75,7 +82,7 @@ export default function App() {
       <a className="skip-link" href="#create">Skip to create</a>
       <header className="site-header"><div className="header-inner">
         <a className="brand" href="#top" aria-label="Shorts Studio home"><span className="brand-mark" aria-hidden="true">S</span><span>Shorts Studio<small>CREATOR WORKSPACE</small></span></a>
-        <nav aria-label="Studio sections"><a href="#research">Discover</a><a href="#creator-os">Creator OS</a><a href="#manual-clipping">Manual clip</a><a href="#create">Create</a><a href="#queue">Queue</a><a href="#montage">Montage</a><a href="#library">Library</a><a href="#storage">Storage</a><a href="#how-to">How to</a></nav>
+        <nav aria-label="Studio sections"><a href="#research">Discover</a><a href="#creator-os">Creator OS</a><a href="#manual-clipping">Manual clip</a><a href="#create">Create</a><a href="#queue">Queue</a><a href="#langgraph">LangGraph</a><a href="#montage">Montage</a><a href="#library">Library</a><a href="#storage">Storage</a><a href="#how-to">How to</a></nav>
         <span className="badge"><span className="status-dot" aria-hidden="true" />Local workspace</span>
       </div></header>
       <LiveTipsBanner jobs={jobs} videoCount={videos.length} />
@@ -91,7 +98,8 @@ export default function App() {
         <ResearchPanel notify={notify} />
         <ManualClippingPanel refresh={refresh} notify={notify} />
         <CreatePanel videos={videos} refresh={refresh} notify={notify} />
-        <QueuePanel jobs={jobs} refresh={refresh} notify={notify} />
+        <QueuePanel jobs={jobs} refresh={refresh} notify={notify} onInspectLangGraph={inspectJobLangGraph} />
+        <LangGraphPanel jobs={jobs} selectedJobId={selectedGraphJobId} onSelectJob={setSelectedGraphJobId} notify={notify} />
         <MontagePanel videos={videos} refresh={refresh} notify={notify} />
         <div className="analytics-strip panel">
           <div><h2>Local learning status</h2><p className="hint">{taste?.trained ? `Taste model: ${taste.usable ? 'active' : 'not active'}${taste.ratings ? `, ${taste.ratings} ratings` : ''}.` : 'Taste model: not trained yet.'} {analytics?.usable ? `Analytics model: validated across ${analytics.clips} clips.` : 'Analytics model: not active.'}</p>{analytics?.coach_report?.map((tip) => <p className="hint" key={tip}>{tip}</p>)}</div>

@@ -21,6 +21,8 @@ import type {
   MediaAsset,
   PackagingAdvice,
   PackagingExperiment,
+  WorkflowCatalogResponse,
+  JobLangGraphInspection,
 } from './types'
 
 export class ApiError extends Error {
@@ -93,6 +95,9 @@ export const api = {
   resolveJob: (id: string) => request<{ ok: true }>(`/api/jobs/${id}/resolve`, {}),
   resumeJob: (id: string) => request<Record<string, unknown>>(`/api/jobs/${id}/resume`, {}),
   jobLog: (id: string, signal?: AbortSignal) => request<{ log: string }>(`/api/jobs/${id}/log`, undefined, signal),
+  jobLanggraph: (id: string, signal?: AbortSignal) =>
+    request<JobLangGraphInspection>(`/api/jobs/${id}/langgraph`, undefined, signal),
+  workflowGraphs: () => request<WorkflowCatalogResponse>('/api/workflows/graphs'),
   review: (id: string) => request<HighlightReview>(`/api/jobs/${id}/review`),
   approveReview: (
     id: string,

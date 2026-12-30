@@ -1,7 +1,9 @@
 import { useRef, useState } from 'react'
 import { api } from '../api/client'
 import type { Settings } from '../api/types'
+import { formatTimecode } from '../utils/timecode'
 import { SafeZonePreview } from './SafeZonePreview'
+import { TimecodeInput } from './TimecodeInput'
 
 interface ManualRange {
   start_sec: number
@@ -96,19 +98,21 @@ export function ManualClippingPanel({ refresh, notify }: Props) {
               <article className="manual-range" key={index}>
                 <div className="manual-range-head"><strong>Clip {index + 1}</strong><button type="button" className="secondary" disabled={ranges.length === 1} onClick={() => setRanges((current) => current.filter((_, itemIndex) => itemIndex !== index))}>Remove</button></div>
                 <div className="grid grid-two">
-                  <label>Start (seconds)<input type="number" min="0" max={preview.duration} step="0.1" value={range.start_sec} onChange={(event) => updateRange(index, 'start_sec', Number(event.target.value))} /></label>
-                  <label>End (seconds)<input type="number" min={range.start_sec + 0.1} max={preview.duration} step="0.1" value={range.end_sec} onChange={(event) => updateRange(index, 'end_sec', Number(event.target.value))} /></label>
+                  <label>Start (hh:mm:ss)<TimecodeInput min={0} max={preview.duration} value={range.start_sec} placeholder="00:10:21" onChange={(seconds) => updateRange(index, 'start_sec', seconds)} /></label>
+                  <label>End (hh:mm:ss)<TimecodeInput min={0} max={preview.duration} value={range.end_sec} placeholder="00:10:55" onChange={(seconds) => updateRange(index, 'end_sec', seconds)} /></label>
                   <label>Title<input maxLength={24} value={range.title} onChange={(event) => updateRange(index, 'title', event.target.value)} /></label>
                   <label>0–3s hook<input maxLength={60} value={range.hook} onChange={(event) => updateRange(index, 'hook', event.target.value)} /></label>
                 </div>
                 <div className="actions compact">
                   <button type="button" className="secondary" onClick={() => { if (player.current) { player.current.currentTime = range.start_sec; void player.current.play() } }}>Play start</button>
                   <button type="button" className="secondary" onClick={() => { if (player.current) player.current.currentTime = Math.max(0, range.end_sec - 3) }}>Preview end</button>
-                  <span className="hint">Duration: {(range.end_sec - range.start_sec).toFixed(1)}s</span>
+                  <button type="button" className="secondary" onClick={() => { if (player.current) updateRange(index, 'start_sec', Math.round(player.current.currentTime * 10) / 10) }}>Set start from video</button>
+                  <button type="button" className="secondary" onClick={() => { if (player.current) updateRange(index, 'end_sec', Math.round(player.current.currentTime * 10) / 10) }}>Set end from video</button>
+                  <span className="hint">Duration: {range.end_sec >= range.start_sec ? `${formatTimecode(range.end_sec - range.start_sec)} (${(range.end_sec - range.start_sec).toFixed(1)}s)` : 'End must be after Start'}</span>
                 </div>
               </article>
             ))}
-            <p className="hint">Ranges must be 15–180 seconds, inside the {preview.duration.toFixed(1)} second source, and non-overlapping.</p>
+            <p className="hint">Enter timings as hh:mm:ss or mm:ss (for example 10:21 or 00:10:21). Ranges must be 15–180 seconds, inside the {formatTimecode(preview.duration)} source, and non-overlapping.</p>
           </div>
         </div>
         <label className="inline-check"><input type="checkbox" checked={captions} onChange={(event) => setCaptions(event.target.checked)} />Transcribe this source locally and burn spoken-word captions</label>

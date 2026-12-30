@@ -18,6 +18,7 @@ from pydantic import BaseModel, Field
 
 import brand_kit
 import job_checkpoints
+import langgraph_workflows
 import ollama_server
 import shorts_agent
 import visual_cards
@@ -85,28 +86,16 @@ def generate_debate_script(
     selector: str = "ollama",
     topic_hint: str = "",
     kit: dict[str, Any] | None = None,
+    checkpoint_path: Path | None = None,
 ) -> DebateScript:
     prompt = build_debate_prompt(game, mode, sources, topic_hint=topic_hint, kit=kit)
-    if selector == "gemini":
-        raw = shorts_agent._request_gemini_json(prompt, DebateScript, "2-voice debate script")
-    elif selector == "openai":
-        raw = shorts_agent._request_openai_json(prompt, "2-voice debate script")
-    elif selector in {"copilot", "antigravity"}:
-        raw = shorts_agent._request_agent_json_with_retry(prompt, selector, DebateScript, "2-voice debate script")
-    else:
-        raw = shorts_agent._request_ollama_json(
-            prompt,
-            think=False,
-            num_ctx=8192,
-            num_predict=1600,
-            task_description="writing 2-voice debate script",
-            response_schema=DebateScript,
-        )
-    script = DebateScript.model_validate_json(raw)
-    speakers = {t.speaker for t in script.turns}
-    if speakers != {"A", "B"}:
-        raise RuntimeError("2-voice script must include both Speaker A and Speaker B turns.")
-    return script
+    return langgraph_workflows.run_debate_script_graph(
+        prompt,
+        selector=selector,
+        checkpoint_path=checkpoint_path or langgraph_workflows.checkpoint_db_path(
+            os.getenv("YT_AGENT_WEB_JOB_DIR")
+        ),
+    )
 
 
 def synthesize_dual_voice_kokoro(
@@ -246,7 +235,15 @@ def render_debate_short(config: dict[str, Any], job_dir: Path) -> Path:
         try:
             print(f"[1/4] Researching & writing 2-voice {mode} script for '{game}'...", flush=True)
             sources = shorts_agent.fetch_game_research(game, "lore")
-            script = generate_debate_script(game, mode, sources, selector=selector, topic_hint=topic_hint, kit=kit)
+            script = generate_debate_script(
+                game,
+                mode,
+                sources,
+                selector=selector,
+                topic_hint=topic_hint,
+                kit=kit,
+                checkpoint_path=langgraph_workflows.checkpoint_db_path(job_dir),
+            )
             shorts_agent._atomic_write_text(script_file, script.model_dump_json(indent=2))
             shorts_agent._atomic_write_text(sources_file, json.dumps(sources, ensure_ascii=False, indent=2))
             checkpoint.mark_completed("script_or_select", {"script": str(script_file), "sources": str(sources_file)})

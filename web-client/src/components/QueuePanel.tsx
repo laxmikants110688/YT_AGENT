@@ -8,11 +8,12 @@ interface Props {
   jobs: Job[]
   refresh: () => Promise<void>
   notify: (message: string, isError?: boolean) => void
+  onInspectLangGraph?: (jobId: string) => void
 }
 
 const activeStates = new Set<Job['state']>(['queued', 'running', 'cancelling'])
 
-export function QueuePanel({ jobs, refresh, notify }: Props) {
+export function QueuePanel({ jobs, refresh, notify, onInspectLangGraph }: Props) {
   const [reviewId, setReviewId] = useState<string | null>(null)
 
   const act = async (id: string, action: 'cancel' | 'resolve' | 'resume') => {
@@ -61,6 +62,7 @@ export function QueuePanel({ jobs, refresh, notify }: Props) {
               {job.state === 'awaiting_review' && <button className="primary" type="button" onClick={() => setReviewId(job.id)}>Review highlights before rendering</button>}
               {['failed', 'cancelled'].includes(job.state) && <button className="secondary" type="button" onClick={() => void act(job.id, 'resume')}>{job.checkpoint?.has_checkpoint ? `Resume from ${job.checkpoint.next_stage_label}` : 'Resume / retry job'}</button>}
               {job.state === 'interrupted' && <button className="secondary" type="button" onClick={() => void act(job.id, 'resolve')}>Resume queue after checking worker</button>}
+              {onInspectLangGraph && <button className="secondary" type="button" onClick={() => onInspectLangGraph(job.id)}>Inspect LangGraph</button>}
               <JobLog jobId={job.id} live={live} />
             </article>
           })}

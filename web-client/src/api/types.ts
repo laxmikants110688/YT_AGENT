@@ -307,3 +307,57 @@ export interface GameRecommendations {
     news: Array<{ title: string; url: string; publisher: string; published: string }>
   }>
 }
+
+export interface LangGraphEdge {
+  source: string
+  target: string
+  conditional: boolean
+}
+
+export interface LangGraphWorkflowSpec {
+  description: string
+  nodes: string[]
+  edges: LangGraphEdge[]
+  mermaid: string
+}
+
+export interface LangChainRuntimeStatus {
+  packages: Record<string, string | null>
+  native_langchain_ollama: boolean
+  langsmith_tracing: boolean
+  tools: string[]
+}
+
+export interface WorkflowCatalogResponse {
+  runtime: LangChainRuntimeStatus
+  workflows: Record<string, LangGraphWorkflowSpec>
+}
+
+export interface LangGraphStep {
+  step: number
+  thread_id: string
+  checkpoint_id: string
+  timestamp: string
+  source: string
+  nodes: string[]
+  summary: Record<string, string | number | boolean | null>
+}
+
+export interface JobLangGraphInspection {
+  job_id: string
+  job_kind: string
+  job_state: string
+  job_created: string
+  job_detail: string
+  workflow_name: string | null
+  has_checkpoints: boolean
+  checkpoint_db_path: string
+  report_path: string
+  executed_nodes: string[]
+  retried_nodes: string[]
+  failed_nodes: string[]
+  step_count: number
+  steps: LangGraphStep[]
+  graph: LangGraphWorkflowSpec | null
+  runtime: LangChainRuntimeStatus
+}

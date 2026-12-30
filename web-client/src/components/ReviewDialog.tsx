@@ -1,7 +1,9 @@
 import { useEffect, useRef, useState } from 'react'
 import { api, assetUrl } from '../api/client'
 import type { HighlightReview } from '../api/types'
+import { formatTimecode } from '../utils/timecode'
 import { SafeZonePreview } from './SafeZonePreview'
+import { TimecodeInput } from './TimecodeInput'
 
 interface Props {
   jobId: string
@@ -79,7 +81,7 @@ export function ReviewDialog({ jobId, onClose, onApproved, notify }: Props) {
               <SafeZonePreview><video controls preload="metadata" src={assetUrl.reviewSource(jobId)} aria-label="Source video preview" /></SafeZonePreview>
               <p className="hint">Select up to {review.max_clips} clips. AI-rejected windows are unchecked. Review the source footage before approval.</p>
               {review.source_duration ? (
-                <p className="hint">Editable source length: {review.source_duration.toFixed(1)} seconds. Adjustments define 15–180 second intervals.</p>
+                <p className="hint">Editable source length: {formatTimecode(review.source_duration)} ({review.source_duration.toFixed(1)}s). Enter hh:mm:ss or mm:ss for 15–180 second intervals.</p>
               ) : <p className="hint">This older review has no saved duration; original intervals cannot be edited.</p>}
             </div>
             <div className="review-candidates">
@@ -99,7 +101,7 @@ export function ReviewDialog({ jobId, onClose, onApproved, notify }: Props) {
                           return next
                         })}
                       />
-                      <span>{clip.manual_review ? 'AI-rejected: ' : 'AI-selected: '}{clip.title || 'Highlight'} ({clip.start_sec}s–{clip.end_sec}s)</span>
+                      <span>{clip.manual_review ? 'AI-rejected: ' : 'AI-selected: '}{clip.title || 'Highlight'} ({formatTimecode(clip.start_sec)}–{formatTimecode(clip.end_sec)})</span>
                     </label>
                     <p>{clip.reason || 'Review this candidate.'}</p>
                     {review.source_duration && (
@@ -122,8 +124,8 @@ export function ReviewDialog({ jobId, onClose, onApproved, notify }: Props) {
                           }} />
                         </div>
                         <div className="review-fields">
-                          <label>Start (seconds)<input type="number" min="0" max={review.source_duration} step="any" value={edit.start_sec} onChange={(event) => setEdits((current) => ({ ...current, [clip.clip_id]: { ...edit, start_sec: Number(event.target.value) } }))} /></label>
-                          <label>End (seconds)<input type="number" min="0" max={review.source_duration} step="any" value={edit.end_sec} onChange={(event) => setEdits((current) => ({ ...current, [clip.clip_id]: { ...edit, end_sec: Number(event.target.value) } }))} /></label>
+                          <label>Start (hh:mm:ss)<TimecodeInput min={0} max={review.source_duration} value={edit.start_sec} onChange={(seconds) => setEdits((current) => ({ ...current, [clip.clip_id]: { ...edit, start_sec: seconds } }))} /></label>
+                          <label>End (hh:mm:ss)<TimecodeInput min={0} max={review.source_duration} value={edit.end_sec} onChange={(seconds) => setEdits((current) => ({ ...current, [clip.clip_id]: { ...edit, end_sec: seconds } }))} /></label>
                         </div>
                       </>
                     )}

@@ -13,4 +13,8 @@ openai>=1.66.0
 github-copilot-sdk>=1.0.35,<2
 google-auth-oauthlib>=1.2.1
 google-auth-httplib2>=0.2.0
+langchain-core>=0.3.0
+langchain-ollama>=0.3.0
+langgraph>=0.3.0
+langgraph-checkpoint-sqlite>=2.0.0
 pywebview>=5,<7; sys_platform == "win32"

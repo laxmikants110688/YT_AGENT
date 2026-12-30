@@ -19,6 +19,8 @@ from pydantic import BaseModel, Field
 import brand_kit
 import game_recommendations
 import job_checkpoints
+import langchain_runtime
+import langgraph_workflows
 import ollama_server
 import shorts_agent
 import visual_cards
@@ -65,22 +67,15 @@ def build_chapters_text(chapter_timings: list[dict[str, Any]]) -> str:
 
 
 def _request_structured(prompt: str, selector: str, schema: type[BaseModel], task: str) -> BaseModel:
-    if selector == "gemini":
-        raw = shorts_agent._request_gemini_json(prompt, schema, task)
-    elif selector == "openai":
-        raw = shorts_agent._request_openai_json(prompt, task)
-    elif selector in {"copilot", "antigravity"}:
-        raw = shorts_agent._request_agent_json_with_retry(prompt, selector, schema, task)
-    else:
-        raw = shorts_agent._request_ollama_json(
-            prompt,
-            think=False,
-            num_ctx=8192,
-            num_predict=2200,
-            task_description=task,
-            response_schema=schema,
-        )
-    return schema.model_validate_json(raw)
+    return langchain_runtime.invoke_structured_model(
+        prompt,
+        selector=selector,
+        schema=schema,
+        task_description=task,
+        think=False,
+        num_ctx=8192,
+        num_predict=2200,
+    )
 
 
 def generate_blueprint(
@@ -340,9 +335,14 @@ def render_longform_video(config: dict[str, Any], job_dir: Path) -> Path:
     else:
         try:
             print(f"[1/5] Researching & planning {chapter_count}-chapter 16:9 video for '{game}'...", flush=True)
-            blueprint, sources, _ = generate_blueprint(game, chapter_count=chapter_count, selector=selector, kit=kit)
+            blueprint, scripts, sources, _ = langgraph_workflows.run_longform_planning_graph(
+                game,
+                chapter_count=chapter_count,
+                selector=selector,
+                kit=kit,
+                checkpoint_path=langgraph_workflows.checkpoint_db_path(job_dir),
+            )
             checkpoint.mark_completed("analyze", {"sources": str(sources_file)})
-            scripts = generate_chapter_scripts(game, blueprint, sources, selector=selector, kit=kit)
             shorts_agent._atomic_write_text(blueprint_file, blueprint.model_dump_json(indent=2))
             shorts_agent._atomic_write_text(
                 scripts_file,

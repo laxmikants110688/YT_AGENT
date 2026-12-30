@@ -464,17 +464,16 @@ class Dashboard:
             "clip id exactly once. CLIPS: " + json.dumps(clips, ensure_ascii=False)
         )
         task = "cinematic montage ordering"
-        if selector == "ollama":
-            raw = shorts_agent._request_ollama_json(
-                prompt, think=False, num_ctx=4096, num_predict=512,
-                task_description=task, response_schema=MontageOrder,
-            )
-        elif selector == "gemini":
-            raw = shorts_agent._request_gemini_json(prompt, MontageOrder, task)
-        elif selector == "openai":
-            raw = shorts_agent._request_openai_json(prompt, task)
-        else:
-            raw = shorts_agent._request_agent_json_with_retry(prompt, selector, MontageOrder, task)
+        import langchain_runtime
+        raw = langchain_runtime.invoke_structured_json(
+            prompt,
+            selector=selector,
+            schema=MontageOrder,
+            task_description=task,
+            think=False,
+            num_ctx=4096,
+            num_predict=512,
+        )
         try:
             order = MontageOrder.model_validate_json(raw).order
         except (ValueError, TypeError) as exc:
@@ -983,6 +982,28 @@ class Dashboard:
             stream.seek(0, os.SEEK_END)
             stream.seek(max(0, stream.tell() - 32000))
             return stream.read().decode("utf-8", errors="replace")
+
+    def job_langgraph(self, job_id):
+        if not isinstance(job_id, str) or len(job_id) != 32 or any(c not in "0123456789abcdef" for c in job_id):
+            raise ValueError("Invalid job ID.")
+        with self.lock:
+            row = self.db.execute(
+                "SELECT id, kind, state, created, detail FROM jobs WHERE id=?",
+                (job_id,),
+            ).fetchone()
+        if not row:
+            raise ValueError("Job not found.")
+        import langgraph_workflows
+
+        info = langgraph_workflows.inspect_job_graph(JOBS_DIR / job_id, row["kind"])
+        return {
+            "job_id": row["id"],
+            "job_kind": row["kind"],
+            "job_state": row["state"],
+            "job_created": row["created"],
+            "job_detail": row["detail"],
+            **info,
+        }
 
     def _read_highlight_review(self, job_id):
         if not isinstance(job_id, str) or not re.fullmatch(r"[0-9a-f]{32}", job_id):
@@ -2087,6 +2108,9 @@ class Handler(BaseHTTPRequestHandler):
                 self._send(200, self.server.dashboard.brand_kit())
             elif path == "/api/system-status":
                 self._send(200, self.server.dashboard.system_status())
+            elif path == "/api/workflows/graphs":
+                import langgraph_workflows
+                self._send(200, langgraph_workflows.describe_workflows())
             elif path == "/api/watch-folders":
                 self._send(200, self.server.dashboard.watch_folders())
             elif path == "/api/media-drawer":
@@ -2142,6 +2166,8 @@ class Handler(BaseHTTPRequestHandler):
                 self._send(200, self.server.dashboard.export_feedback(), "application/x-ndjson")
             elif path.startswith("/api/jobs/") and path.endswith("/log"):
                 self._send(200, {"log": self.server.dashboard.log(path.split("/")[3])})
+            elif path.startswith("/api/jobs/") and path.endswith("/langgraph"):
+                self._send(200, self.server.dashboard.job_langgraph(path.split("/")[3]))
             elif path.startswith("/api/jobs/") and path.endswith("/review"):
                 self._send(200, self.server.dashboard.highlight_review(path.split("/")[3]))
             elif path.startswith("/api/jobs/") and path.endswith("/review-source"):
